@@ -1,21 +1,21 @@
 {
-  "version": "1.0.6",
-  "tag_name": "v1.0.6",
-  "notes": "改为只保存账号登录信息，不再保留聊天记录；账号包导入后无需验证码，修复深色下拉框并内置更新源。",
-  "published_at": "2026-12-14T01:41:59+08:00",
-  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.6",
+  "version": "1.0.7",
+  "tag_name": "v1.0.7",
+  "notes": "消息查看改为聊天气泡，重整页面排版与卡片布局；修复浅色/深色主题切换后文字颜色不跟随的问题。",
+  "published_at": "2026-12-14T02:17:16+08:00",
+  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.7",
   "assets": [
     {
-      "name": "TelegramArchive_EXE_v1.0.6.zip",
-      "size": 47509387,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.6/TelegramArchive_EXE_v1.0.6.zip",
-      "digest": "748e35ef657f9509af994899c4d705f750dbea19d7f77f7c28d7ddcca62f4229"
+      "name": "TelegramArchive_EXE_v1.0.7.zip",
+      "size": 47521188,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.7/TelegramArchive_EXE_v1.0.7.zip",
+      "digest": "c8251ad1a755365041b4dff4fb88ec8068a838b72162eda9ae5ace0e0013209c"
     },
     {
-      "name": "TelegramArchive_Patch_v1.0.6.zip",
-      "size": 6070599,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.6/TelegramArchive_Patch_v1.0.6.zip",
-      "digest": "90949a03671871902a1b26709ed99f6a6616254f0d3f1ae5ee7f53f0c9f18983"
+      "name": "TelegramArchive_Patch_v1.0.7.zip",
+      "size": 6081243,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.7/TelegramArchive_Patch_v1.0.7.zip",
+      "digest": "77604e36def07730cf7299134b1f7ac6ac81b2385bbe57e486c9bebafd25642b"
     }
   ]
 }
