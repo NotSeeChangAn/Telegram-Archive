@@ -176,7 +176,7 @@ def test_download_falls_back_from_pages(monkeypatch, tmp_path):
     digest = __import__("hashlib").sha256(payload).hexdigest()
     seen = []
 
-    def fake(url, target, settings, token, progress=None):
+    def fake(url, target, settings, token, progress=None, size=0):
         seen.append(url)
         if url.startswith(updater.PAGES):
             raise updater.UpdateError("pages unavailable")

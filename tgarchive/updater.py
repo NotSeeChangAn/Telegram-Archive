@@ -161,7 +161,14 @@ def check_update(settings: dict) -> dict:
 
 
 def _download_one(url: str, target: Path, settings: dict, token: str,
-                  progress=None) -> None:
+                  progress=None, size: int = 0) -> None:
+    if size >= 1024 * 1024:
+        try:
+            _download_segments(url, target, settings, token, progress, size)
+            return
+        except UpdateError as e:
+            if str(e) != "RANGE_UNSUPPORTED":
+                raise
     proxy = settings.get("update_proxy") or ""
     handlers = []
     if proxy:
@@ -186,6 +193,75 @@ def _download_one(url: str, target: Path, settings: dict, token: str,
                     progress(done, total)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise UpdateError(f"{e}") from e
+
+
+def _download_segments(url: str, target: Path, settings: dict, token: str,
+                       progress, size: int) -> None:
+    """四线程分段下载；单连接被限速时能明显缩短无 VPN 更新耗时。"""
+    import threading
+
+    parts = 4
+    seg = (size + parts - 1) // parts
+    proxy = settings.get("update_proxy") or ""
+    handlers = []
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
+    done = 0
+    lock = threading.Lock()
+    errors: list[Exception] = []
+
+    def worker(i: int):
+        nonlocal done
+        start = i * seg
+        end = min(size - 1, start + seg - 1)
+        part = target.with_name(f"{target.name}.seg{i}")
+        req = urllib.request.Request(url, headers={
+            "User-Agent": f"TelegramArchive/{__version__}",
+            "Range": f"bytes={start}-{end}",
+            "Accept": "application/octet-stream"})
+        if token and url.startswith("https://github.com/"):
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with opener.open(req, timeout=20) as resp:
+                if resp.status != 206:
+                    raise UpdateError("RANGE_UNSUPPORTED")
+                got = 0
+                with open(part, "wb") as f:
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        got += len(chunk)
+                        with lock:
+                            done += len(chunk)
+                            if progress:
+                                progress(done, size)
+                if got != end - start + 1:
+                    raise UpdateError(f"分段 {i} 长度不完整")
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=worker, args=(i,), daemon=True)
+               for i in range(parts)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        for p in target.parent.glob(f"{target.name}.seg*"):
+            p.unlink(missing_ok=True)
+        raise errors[0]
+    try:
+        with open(target, "wb") as out:
+            for i in range(parts):
+                part = target.with_name(f"{target.name}.seg{i}")
+                with open(part, "rb") as f:
+                    out.write(f.read())
+                part.unlink()
+    except OSError as e:
+        raise UpdateError(f"合并下载分段失败：{e}") from e
 
 
 def download(asset: dict, settings: dict, progress=None, token: str = "",
@@ -222,7 +298,8 @@ def download(asset: dict, settings: dict, progress=None, token: str = "",
             status(f"正在通过{label}下载更新包…")
         try:
             tmp.unlink(missing_ok=True)
-            _download_one(u, tmp, settings, token, progress)
+            _download_one(u, tmp, settings, token, progress,
+                          int(asset.get("size") or 0))
             digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
             expected = (asset.get("digest") or "").lower()
             if expected and digest != expected:
