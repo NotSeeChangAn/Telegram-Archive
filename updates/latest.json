@@ -2,20 +2,20 @@
   "version": "1.0.5",
   "tag_name": "v1.0.5",
   "notes": "版本与更新移至关于页，并修复无 VPN 时更新下载失败和安装闪退的问题。",
-  "published_at": "2026-12-14T00:53:42+08:00",
+  "published_at": "2026-12-14T01:05:18+08:00",
   "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.5",
   "assets": [
     {
       "name": "TelegramArchive_EXE_v1.0.5.zip",
-      "size": 47500384,
+      "size": 47502759,
       "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.5/TelegramArchive_EXE_v1.0.5.zip",
-      "digest": "0c47f3e4c3da95dc93f62d744e1e089f494e5372195c1e10d4cf1d2f44a21547"
+      "digest": "a3b47ccb0a021c2769b1dbddc6823d9aee26c690fab807f67701338e59ff5d2d"
     },
     {
       "name": "TelegramArchive_Patch_v1.0.5.zip",
-      "size": 6061064,
+      "size": 6063310,
       "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.5/TelegramArchive_Patch_v1.0.5.zip",
-      "digest": "e78ccc1c0506565afd1d3974bd0db6ef2489e9b41e7f243e2589ec71c73e8f7e"
+      "digest": "42c8e09bf3d1ee8f95cf92cc96d5738a35277c9f713fa19ade6020833dc6c0b7"
     }
   ]
 }
