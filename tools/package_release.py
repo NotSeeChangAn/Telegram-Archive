@@ -34,6 +34,20 @@ def add_tree(zf: zipfile.ZipFile, base: Path, prefix: str, skip: tuple[str, ...]
             zf.write(p, f"{prefix}/{rel.as_posix()}")
 
 
+def prune_release(keep: set[str]) -> int:
+    """发版后只保留当前版本的打包文件，避免 release 目录堆积。"""
+    removed = 0
+    for p in list(RELEASE.glob("TelegramArchive_*_v*.zip")) + list(RELEASE.glob("notes_v*.txt")):
+        if p.is_file() and p.name not in keep:
+            p.unlink()
+            removed += 1
+    test_patch = RELEASE / "test_patch.zip"
+    if test_patch.exists():
+        test_patch.unlink()
+        removed += 1
+    return removed
+
+
 def main() -> int:
     if not (DIST / "Telegram_Archive.exe").exists():
         print("没有 dist/Telegram_Archive，请先运行 build_exe.bat")
@@ -115,6 +129,9 @@ def main() -> int:
     lines = [f"{sha256(p)}  {p.name}" for p in (exe_zip, src_zip, patch_zip)]
     sums.write_text("\n".join(lines) + "\n", "utf-8")
     print(sums.read_text("utf-8"))
+    removed = prune_release({exe_zip.name, src_zip.name, patch_zip.name})
+    if removed:
+        print(f"已清理旧版打包文件：{removed} 个")
     print("生成时间:", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     return 0
 
