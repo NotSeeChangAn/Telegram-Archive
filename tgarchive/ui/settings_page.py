@@ -12,6 +12,16 @@ from ..paths import settings_path
 from . import theme
 
 
+def _form() -> QFormLayout:
+    f = QFormLayout()
+    f.setContentsMargins(0, 6, 0, 0)
+    f.setHorizontalSpacing(18)
+    f.setVerticalSpacing(10)
+    f.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    f.setFieldGrowthPolicy(QFormLayout.FieldsStayAtSizeHint)
+    return f
+
+
 class SettingsPage(QWidget):
     def __init__(self, backend):
         super().__init__()
@@ -24,7 +34,13 @@ class SettingsPage(QWidget):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.viewport().setAutoFillBackground(False)
-        scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+        scroll.viewport().setStyleSheet("background:transparent;")
+        scroll.verticalScrollBar().setStyleSheet(
+            "QScrollBar:vertical{background:transparent;border:none;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}")
+        scroll.setStyleSheet(
+            "QScrollArea{background:transparent;border:none;}"
+            "QScrollBar:vertical,QScrollBar:horizontal{background:transparent;}")
         body = QWidget()
         body.setStyleSheet("background:transparent;")
         scroll.setWidget(body)
@@ -56,12 +72,16 @@ class SettingsPage(QWidget):
         tip.setWordWrap(True)
         tip.setStyleSheet(theme.MUTED_QSS)
         al.addWidget(tip)
-        form = QFormLayout()
+        form = _form()
         self.api_id = QLineEdit()
         self.api_id.setPlaceholderText("例如 12345678")
+        self.api_id.setMinimumWidth(320)
+        self.api_id.setMaximumWidth(420)
         self.api_hash = QLineEdit()
         self.api_hash.setPlaceholderText("32 位十六进制字符串")
         self.api_hash.setEchoMode(QLineEdit.Password)
+        self.api_hash.setMinimumWidth(320)
+        self.api_hash.setMaximumWidth(420)
         form.addRow("api_id", self.api_id)
         form.addRow("api_hash", self.api_hash)
         al.addLayout(form)
@@ -75,19 +95,28 @@ class SettingsPage(QWidget):
         t = QLabel("代理（可选）")
         t.setStyleSheet(theme.CARD_TITLE_QSS)
         nl.addWidget(t)
-        nf = QFormLayout()
+        nf = _form()
         self.proxy_type = QComboBox()
         self.proxy_type.addItem("不使用代理", "")
         self.proxy_type.addItem("SOCKS5", "socks5")
         self.proxy_type.addItem("HTTP", "http")
+        self.proxy_type.setMinimumWidth(200)
+        self.proxy_type.setMaximumWidth(220)
         self.proxy_host = QLineEdit()
         self.proxy_host.setPlaceholderText("127.0.0.1")
+        self.proxy_host.setMinimumWidth(320)
+        self.proxy_host.setMaximumWidth(420)
         self.proxy_port = QSpinBox()
         self.proxy_port.setRange(0, 65535)
         self.proxy_port.setValue(10808)
+        self.proxy_port.setFixedWidth(140)
         self.proxy_user = QLineEdit()
+        self.proxy_user.setMinimumWidth(320)
+        self.proxy_user.setMaximumWidth(420)
         self.proxy_pass = QLineEdit()
         self.proxy_pass.setEchoMode(QLineEdit.Password)
+        self.proxy_pass.setMinimumWidth(320)
+        self.proxy_pass.setMaximumWidth(420)
         nf.addRow("类型", self.proxy_type)
         nf.addRow("地址", self.proxy_host)
         nf.addRow("端口", self.proxy_port)
@@ -104,10 +133,11 @@ class SettingsPage(QWidget):
         t = QLabel("界面与运行")
         t.setStyleSheet(theme.CARD_TITLE_QSS)
         bl.addWidget(t)
-        bf = QFormLayout()
+        bf = _form()
         self.theme_box = QComboBox()
         self.theme_box.addItem("浅色", "light")
         self.theme_box.addItem("深色", "dark")
+        self.theme_box.setFixedWidth(200)
         self.close_tray = QCheckBox("关闭窗口后留在托盘，账号保持在线便于手动收发")
         self.autostart_box = QCheckBox("开机自动启动（登录后静默运行）")
         self.start_min = QCheckBox("启动时最小化到托盘")
@@ -115,8 +145,10 @@ class SettingsPage(QWidget):
         self.sync_dialogs = QSpinBox()
         self.sync_dialogs.setRange(10, 500)
         self.sync_dialogs.setValue(100)
+        self.sync_dialogs.setFixedWidth(140)
         self.backup_days = QSpinBox()
         self.backup_days.setRange(0, 30)
+        self.backup_days.setFixedWidth(140)
         bf.addRow("主题", self.theme_box)
         bf.addRow("", self.close_tray)
         bf.addRow("", self.autostart_box)
@@ -132,7 +164,15 @@ class SettingsPage(QWidget):
         root.addStretch(1)
 
         self.btn_save.clicked.connect(self.save)
+        self.theme_box.currentIndexChanged.connect(self._theme_preview)
         self.load()
+
+    def _theme_preview(self, _index=None):
+        mode = self.theme_box.currentData()
+        if not mode or mode == self.backend.settings.get("theme"):
+            return
+        self.backend.save_settings({"theme": mode})
+        self.backend.event.emit("settings_changed", {"theme": mode})
 
     def load(self):
         s = self.backend.settings

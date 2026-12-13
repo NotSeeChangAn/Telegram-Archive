@@ -27,7 +27,9 @@ class AboutPage(QWidget):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.viewport().setAutoFillBackground(False)
-        scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+        scroll.setStyleSheet(
+            "QScrollArea{background:transparent;border:none;}"
+            "QScrollBar:vertical,QScrollBar:horizontal{background:transparent;}")
         body = QWidget()
         body.setStyleSheet("background:transparent;")
         scroll.setWidget(body)

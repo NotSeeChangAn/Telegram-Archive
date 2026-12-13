@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPalette
-from PySide6.QtWidgets import (QApplication, QComboBox, QStyle,
+from PySide6.QtWidgets import (QApplication, QComboBox, QLabel, QStyle,
                                QStyledItemDelegate, QWidget)
 
 
@@ -31,18 +31,22 @@ class _ComboDelegate(QStyledItemDelegate):
         return QSize(s.width() + 20, max(28, s.height()))
 
 LIGHT = {
-    "BG": "#f5f7fb", "SURFACE": "#ffffff", "BORDER": "#e4e8f0",
-    "TEXT": "#111827", "MUTED": "#6b7280", "PRIMARY": "#2563eb",
-    "PRIMARY_SOFT": "#eff4ff", "DANGER": "#dc2626", "SUCCESS": "#15803d",
-    "HOVER": "#f2f5fa", "HEADER": "#f8fafc", "HEADER_TEXT": "#475569",
-    "ALT": "#fbfcfe",
+    "BG": "#f4f7fb", "SURFACE": "#ffffff", "BORDER": "#e2e8f0",
+    "TEXT": "#0f172a", "MUTED": "#64748b", "PRIMARY": "#2563eb",
+    "PRIMARY_SOFT": "#eaf2ff", "DANGER": "#dc2626", "SUCCESS": "#15803d",
+    "HOVER": "#f7f9fd", "HEADER": "#f8fafc", "HEADER_TEXT": "#475569",
+    "ALT": "#fbfcfe", "BUBBLE_IN": "#ffffff", "BUBBLE_OUT": "#2563eb",
+    "BUBBLE_TEXT": "#0f172a", "BUBBLE_OUT_TEXT": "#ffffff",
+    "SHADOW": "#dbe3ef",
 }
 DARK = {
-    "BG": "#0e1522", "SURFACE": "#161f2e", "BORDER": "#26344a",
-    "TEXT": "#e5e9f0", "MUTED": "#94a3b8", "PRIMARY": "#60a5fa",
-    "PRIMARY_SOFT": "#1c2c44", "DANGER": "#f87171", "SUCCESS": "#4ade80",
-    "HOVER": "#1b2637", "HEADER": "#1a2434", "HEADER_TEXT": "#aebbd0",
-    "ALT": "#192332",
+    "BG": "#0b1220", "SURFACE": "#121b2b", "BORDER": "#22314a",
+    "TEXT": "#e7edf7", "MUTED": "#94a3b8", "PRIMARY": "#4f9cf9",
+    "PRIMARY_SOFT": "#162741", "DANGER": "#f87171", "SUCCESS": "#4ade80",
+    "HOVER": "#172235", "HEADER": "#0f1929", "HEADER_TEXT": "#aebbd0",
+    "ALT": "#0f1929", "BUBBLE_IN": "#182333", "BUBBLE_OUT": "#2563eb",
+    "BUBBLE_TEXT": "#e7edf7", "BUBBLE_OUT_TEXT": "#ffffff",
+    "SHADOW": "#060b14",
 }
 
 MODE = "light"
@@ -60,16 +64,22 @@ QWidget {{ background: transparent; color: {p['TEXT']}; font-size: 13px;
 QMainWindow, QDialog {{ background: {p['BG']}; }}
 QWidget#content {{ background: {p['BG']}; }}
 QWidget#sidebar {{ background: {p['SURFACE']}; border-right: 1px solid {p['BORDER']}; }}
-QLabel#brand {{ font-size: 16px; font-weight: 700; }}
+QLabel#brand {{ font-size: 16px; font-weight: 700; color: {p['TEXT']}; }}
 QLabel#brandSub, QLabel#version {{ color: {p['MUTED']}; font-size: 11px; }}
+QLabel[role="pageTitle"] {{ font-size: 24px; font-weight: 700; color: {p['TEXT']}; }}
+QLabel[role="cardTitle"] {{ font-size: 14px; font-weight: 700; color: {p['TEXT']}; }}
+QLabel[role="muted"] {{ color: {p['MUTED']}; font-size: 12px; }}
+QLabel[role="metric"] {{ font-size: 26px; font-weight: 700; color: {p['TEXT']}; }}
 QListWidget#nav {{ background: transparent; border: none; outline: none; }}
-QListWidget#nav::item {{ height: 38px; padding-left: 18px; margin: 2px 10px;
-    border-radius: 8px; color: {p['MUTED']}; }}
+QListWidget#nav::item {{ height: 40px; padding-left: 16px; margin: 2px 8px;
+    border-radius: 10px; color: {p['MUTED']}; }}
 QListWidget#nav::item:hover {{ background: {p['HOVER']}; color: {p['TEXT']}; }}
-QListWidget#nav::item:selected {{ background: {p['PRIMARY_SOFT']}; color: {p['PRIMARY']}; font-weight: 600; }}
-QFrame#card {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 12px; }}
+QListWidget#nav::item:selected {{ background: {p['PRIMARY_SOFT']}; color: {p['PRIMARY']};
+    font-weight: 600; border-left: 3px solid {p['PRIMARY']}; }}
+QFrame#card {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 14px; }}
+QFrame#toolbar {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 12px; }}
 QPushButton {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']};
-    border-radius: 7px; padding: 6px 13px; }}
+    border-radius: 8px; padding: 7px 15px; min-height: 22px; color: {p['TEXT']}; }}
 QPushButton:hover {{ border-color: {p['PRIMARY']}; background: {p['HOVER']}; }}
 QPushButton:pressed {{ background: {p['PRIMARY_SOFT']}; }}
 QPushButton:disabled {{ color: {p['MUTED']}; background: {p['HOVER']}; }}
@@ -80,42 +90,64 @@ QPushButton[variant="primary"]:disabled {{ background: {p['HOVER']}; color: {p['
     border-color: {p['BORDER']}; }}
 QPushButton[variant="danger"] {{ color: {p['DANGER']}; border-color: {p['DANGER']}; }}
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
-    background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 7px;
-    padding: 5px 8px; min-height: 22px;
+    background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 8px;
+    padding: 7px 10px; min-height: 24px;
     selection-background-color: {p['PRIMARY']}; selection-color: #fff; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {p['PRIMARY']}; }}
+QComboBox::drop-down {{ width: 24px; border: none; }}
 QComboBox QAbstractItemView {{ background-color: {p['SURFACE']}; color: {p['TEXT']};
     border: 1px solid {p['BORDER']}; outline: 0;
     selection-background-color: {p['PRIMARY_SOFT']}; selection-color: {p['TEXT']}; }}
 QComboBox QAbstractItemView::item {{ background-color: {p['SURFACE']}; color: {p['TEXT']};
-    padding: 6px 8px; min-height: 22px; }}
+    padding: 7px 10px; min-height: 24px; }}
 QComboBox QAbstractItemView::item:selected {{ background-color: {p['PRIMARY_SOFT']};
     color: {p['TEXT']}; }}
 QListView {{ background: {p['SURFACE']}; color: {p['TEXT']};
     border: 1px solid {p['BORDER']}; outline: 0; }}
 QTableWidget {{ background: {p['SURFACE']}; alternate-background-color: {p['ALT']};
-    border: 1px solid {p['BORDER']}; border-radius: 10px; gridline-color: transparent;
+    border: 1px solid {p['BORDER']}; border-radius: 12px; gridline-color: transparent;
     selection-background-color: {p['PRIMARY_SOFT']}; selection-color: {p['TEXT']}; }}
+QTableWidget#innerTable {{ background: transparent; border: none; border-radius: 0; }}
+QTableWidget::item {{ padding: 7px 8px; }}
 QHeaderView::section {{ background: {p['HEADER']}; color: {p['HEADER_TEXT']};
-    padding: 8px 6px; border: none; border-bottom: 1px solid {p['BORDER']}; font-weight: 600; }}
+    padding: 10px 8px; border: none; border-bottom: 1px solid {p['BORDER']}; font-weight: 600; }}
 QListWidget {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']};
-    border-radius: 10px; padding: 4px; outline: none; }}
-QListWidget::item {{ padding: 7px 8px; border-radius: 6px; }}
+    border-radius: 12px; padding: 4px; outline: none; }}
+QListWidget::item {{ padding: 7px 8px; border-radius: 8px; }}
 QListWidget::item:selected {{ background: {p['PRIMARY_SOFT']}; color: {p['TEXT']}; }}
-QTabWidget::pane {{ border: 1px solid {p['BORDER']}; border-radius: 8px; }}
-QTabBar::tab {{ padding: 7px 16px; background: {p['SURFACE']}; border: 1px solid {p['BORDER']};
-    border-bottom: none; border-top-left-radius: 6px; border-top-right-radius: 6px; }}
+QListWidget#chatList, QListWidget#messageList, QListWidget#plainList {{
+    background: transparent; border: none; padding: 0; }}
+QListWidget#chatList::item, QListWidget#messageList::item {{
+    background: transparent; border: none; padding: 0; }}
+QListWidget#chatList::item:selected, QListWidget#messageList::item:selected {{
+    background: transparent; }}
+QListWidget#plainList::item {{ padding: 8px 6px; border-radius: 8px; }}
+QListWidget#plainList::item:selected {{ background: {p['PRIMARY_SOFT']}; }}
+QTabWidget::pane {{ border: 1px solid {p['BORDER']}; border-radius: 10px; }}
+QTabBar::tab {{ padding: 8px 16px; background: {p['SURFACE']}; border: 1px solid {p['BORDER']};
+    border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; }}
 QTabBar::tab:selected {{ color: {p['PRIMARY']}; font-weight: 600; }}
 QCheckBox {{ spacing: 8px; }}
-QProgressBar {{ background: {p['HOVER']}; border: none; border-radius: 5px; height: 12px; text-align: center; }}
+QProgressBar {{ background: {p['HOVER']}; border: none; border-radius: 5px; height: 10px;
+    text-align: center; }}
 QProgressBar::chunk {{ background: {p['PRIMARY']}; border-radius: 5px; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; }}
-QScrollBar::handle:vertical {{ background: {p['BORDER']}; border-radius: 5px; min-height: 28px; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {p['BORDER']}; border-radius: 5px; min-height: 32px; }}
+QScrollBar::handle:vertical:hover {{ background: {p['MUTED']}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-QMenu {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 8px; padding: 5px; }}
-QMenu::item {{ padding: 6px 18px; border-radius: 5px; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: {p['BORDER']}; border-radius: 5px; min-width: 32px; }}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
+QMenu {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 10px;
+    padding: 6px; }}
+QMenu::item {{ padding: 7px 20px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {p['PRIMARY_SOFT']}; }}
-QSplitter::handle {{ background: {p['BG']}; width: 8px; }}
+QSplitter::handle {{ background: transparent; width: 10px; }}
+QSplitter::handle:hover {{ background: {p['PRIMARY_SOFT']}; }}
+QToolTip {{ background: {p['SURFACE']}; color: {p['TEXT']}; border: 1px solid {p['BORDER']};
+    padding: 5px 8px; }}
 """
 
 
@@ -166,9 +198,74 @@ def _style_combo_views(widget: QWidget):
             pass
 
 
+def title(label: QLabel):
+    label.setProperty("role", "pageTitle")
+
+
+def muted(label: QLabel):
+    label.setProperty("role", "muted")
+
+
+def card_title(label: QLabel):
+    label.setProperty("role", "cardTitle")
+
+
+def metric(label: QLabel):
+    label.setProperty("role", "metric")
+
+
+def _apply_palette():
+    """原生控件和弹窗也跟随主题，不只依赖样式表。"""
+    app = QApplication.instance()
+    if app is None:
+        return
+    p = P
+    pal = QPalette()
+    pal.setColor(QPalette.Window, QColor(p["BG"]))
+    pal.setColor(QPalette.WindowText, QColor(p["TEXT"]))
+    pal.setColor(QPalette.Base, QColor(p["SURFACE"]))
+    pal.setColor(QPalette.AlternateBase, QColor(p["ALT"]))
+    pal.setColor(QPalette.Text, QColor(p["TEXT"]))
+    pal.setColor(QPalette.Button, QColor(p["SURFACE"]))
+    pal.setColor(QPalette.ButtonText, QColor(p["TEXT"]))
+    pal.setColor(QPalette.Highlight, QColor(p["PRIMARY"]))
+    pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.ToolTipBase, QColor(p["SURFACE"]))
+    pal.setColor(QPalette.ToolTipText, QColor(p["TEXT"]))
+    pal.setColor(QPalette.PlaceholderText, QColor(p["MUTED"]))
+    for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
+        pal.setColor(QPalette.Disabled, role, QColor(p["MUTED"]))
+    app.setPalette(pal)
+
+
+def _refresh_label_roles(widget: QWidget):
+    """把旧页面里写死的标题/说明颜色改成可跟随主题的属性样式。"""
+    for label in widget.findChildren(QLabel):
+        ss = label.styleSheet()
+        if not ss:
+            continue
+        role = ""
+        if "font-size:22px" in ss and "font-weight:700" in ss:
+            role = "pageTitle"
+        elif "font-size:24px" in ss and "font-weight:700" in ss:
+            role = "metric"
+        elif "font-weight:700" in ss and "font-size:14px" in ss:
+            role = "cardTitle"
+        elif "font-size:12px" in ss and "color:" in ss:
+            role = "muted"
+        if role:
+            label.setProperty("role", role)
+            label.setStyleSheet("")
+            label.style().unpolish(label)
+            label.style().polish(label)
+            label.update()
+
+
 def apply(widget: QWidget):
     apply_font()
+    _apply_palette()
     widget.setStyleSheet(QSS)
+    _refresh_label_roles(widget)
     _style_combo_views(widget)
 
 

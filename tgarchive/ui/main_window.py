@@ -33,6 +33,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1040, 680)
         self.setWindowIcon(app_icon())
         self._quitting = False
+        theme.set_mode(backend.settings.get("theme", "light"))
         self._build_ui()
         self._build_tray()
         self._apply_theme()
@@ -49,17 +50,28 @@ class MainWindow(QMainWindow):
 
         side = QWidget()
         side.setObjectName("sidebar")
-        side.setFixedWidth(196)
+        side.setFixedWidth(216)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(0, 18, 0, 14)
+        sl.setContentsMargins(12, 22, 12, 16)
         sl.setSpacing(4)
-        logo = QLabel("  Telegram 账号")
+        brand = QHBoxLayout()
+        brand.setContentsMargins(8, 0, 8, 0)
+        brand.setSpacing(10)
+        ico = QLabel()
+        ico.setPixmap(app_icon().pixmap(30, 30))
+        brand.addWidget(ico)
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        logo = QLabel("Telegram 账号")
         logo.setObjectName("brand")
-        sl.addWidget(logo)
-        sub = QLabel("  本地登录 · 手动收发")
+        names.addWidget(logo)
+        sub = QLabel("本地登录 · 手动收发")
         sub.setObjectName("brandSub")
-        sl.addWidget(sub)
-        sl.addSpacing(14)
+        names.addWidget(sub)
+        brand.addLayout(names)
+        brand.addStretch(1)
+        sl.addLayout(brand)
+        sl.addSpacing(18)
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
         self.nav.setFocusPolicy(Qt.NoFocus)
@@ -69,13 +81,16 @@ class MainWindow(QMainWindow):
                 self.nav.sizeHintForRow(0) and item.sizeHint()))
             self.nav.addItem(item)
         sl.addWidget(self.nav, 1)
-        self.lbl_status = QLabel("后台运行中")
+        self.lbl_status = QLabel("  后台运行中")
         self.lbl_status.setObjectName("version")
         sl.addWidget(self.lbl_status)
-        sl.addWidget(QLabel(f"  v{__version__}"))
+        ver = QLabel(f"  v{__version__}")
+        ver.setObjectName("version")
+        sl.addWidget(ver)
         lay.addWidget(side)
 
         self.stack = QStackedWidget()
+        self.stack.setContentsMargins(28, 24, 30, 20)
         self.dashboard = DashboardPage(self.backend)
         self.accounts = AccountsPage(self.backend)
         self.archive = ArchivePage(self.backend)
@@ -149,7 +164,7 @@ class MainWindow(QMainWindow):
         if event_type == "new_message" and not self.isVisible():
             sender = payload.get("sender_name") or payload.get("title") or "新消息"
             text = (payload.get("text") or "[附件]")[:80]
-            self.tray.showMessage("Telegram 存档", f"{sender}：{text}",
+            self.tray.showMessage("Telegram 账号助手", f"{sender}：{text}",
                                   QSystemTrayIcon.Information, 5000)
 
     # ---------------- 关闭 ----------------
@@ -162,7 +177,7 @@ class MainWindow(QMainWindow):
             return
         event.ignore()
         self.hide()
-        self.tray.showMessage("Telegram 存档", "已最小化到托盘，账号仍在后台接收消息。",
+        self.tray.showMessage("Telegram 账号助手", "已最小化到托盘，账号仍在后台接收消息。",
                               QSystemTrayIcon.Information, 3000)
 
     def quit_app(self):

@@ -46,7 +46,9 @@ class BackupPage(QWidget):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.viewport().setAutoFillBackground(False)
-        scroll.setStyleSheet("QScrollArea{background:transparent;border:none;}")
+        scroll.setStyleSheet(
+            "QScrollArea{background:transparent;border:none;}"
+            "QScrollBar:vertical,QScrollBar:horizontal{background:transparent;}")
         body = QWidget()
         body.setStyleSheet("background:transparent;")
         scroll.setWidget(body)
@@ -120,6 +122,7 @@ class BackupPage(QWidget):
         row5.addStretch(1)
         ll.addLayout(row5)
         self.table = QTableWidget(0, 3)
+        self.table.setObjectName("innerTable")
         self.table.setHorizontalHeaderLabels(["文件", "大小", "时间"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)

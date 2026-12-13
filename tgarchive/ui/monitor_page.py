@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QLabel, QListWidget, QPushButton,
+    QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QPushButton,
     QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -41,13 +41,19 @@ class MonitorPage(QWidget):
         root.addLayout(bar)
 
         split = QSplitter(Qt.Horizontal)
-        left = QWidget()
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
+
+        left = QFrame()
+        left.setObjectName("card")
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setContentsMargins(16, 14, 16, 14)
+        lv.setSpacing(10)
         t = QLabel("账号状态")
         t.setStyleSheet(theme.CARD_TITLE_QSS)
         lv.addWidget(t)
         self.table = QTableWidget(0, 7)
+        self.table.setObjectName("innerTable")
         self.table.setHorizontalHeaderLabels([
             "账号", "手机号", "登录", "连接", "最近连接", "最近断开", "异常原因"])
         self.table.verticalHeader().setVisible(False)
@@ -59,13 +65,16 @@ class MonitorPage(QWidget):
         lv.addWidget(self.table, 1)
         split.addWidget(left)
 
-        right = QWidget()
+        right = QFrame()
+        right.setObjectName("card")
         rv = QVBoxLayout(right)
-        rv.setContentsMargins(0, 0, 0, 0)
+        rv.setContentsMargins(16, 14, 16, 14)
+        rv.setSpacing(10)
         t2 = QLabel("连接事件")
         t2.setStyleSheet(theme.CARD_TITLE_QSS)
         rv.addWidget(t2)
         self.events = QListWidget()
+        self.events.setObjectName("plainList")
         self.events.setWordWrap(True)
         rv.addWidget(self.events, 1)
         split.addWidget(right)

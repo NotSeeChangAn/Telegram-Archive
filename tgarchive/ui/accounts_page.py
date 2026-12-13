@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QFrame, QHBoxLayout,
     QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -289,6 +289,7 @@ class AccountsPage(QWidget):
         root.addLayout(bar)
 
         self.table = QTableWidget(0, 11)
+        self.table.setObjectName("innerTable")
         self.table.setHorizontalHeaderLabels([
             "备注", "分组", "手机号", "用户名", "登录状态", "连接状态",
             "最近连接", "最近断开", "未读", "最近消息", "异常原因"])
@@ -304,7 +305,13 @@ class AccountsPage(QWidget):
         for col, width in ((0, 100), (1, 90), (2, 130), (3, 120), (4, 90),
                            (5, 90), (6, 110), (7, 110), (8, 46), (9, 180)):
             self.table.setColumnWidth(col, width)
-        root.addWidget(self.table, 1)
+        card = QFrame()
+        card.setObjectName("card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setSpacing(8)
+        cl.addWidget(self.table, 1)
+        root.addWidget(card, 1)
 
         self.footer = QLabel("账号 Session 保存在本机 data/sessions，登录凭证不会上传。")
         self.footer.setStyleSheet(theme.MUTED_QSS)

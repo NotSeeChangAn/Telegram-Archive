@@ -1,19 +1,234 @@
-"""消息查看：浏览本次运行收到的消息，查看上下文，手动回复。"""
+"""消息查看：气泡式消息、会话列表与手动回复。"""
 from __future__ import annotations
 
-from pathlib import Path
-
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QKeySequence, QPainter,
+                           QPainterPath, QPen, QShortcut)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
-    QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
+    QSplitter, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from ..telegram.worker import friendly_error
 from . import theme
 from .widgets import PEER_TEXT, human_size, short_time
+
+
+class ChatList(QListWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setSpacing(0)
+        self.setObjectName("chatList")
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for i in range(self.count()):
+            self.item(i).setSizeHint(QSize(self.viewport().width(), 74))
+        self.doItemsLayout()
+
+
+class MessageList(QListWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setSpacing(0)
+        self.setObjectName("messageList")
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def resizeEvent(self, event):
+        bar = self.verticalScrollBar()
+        at_bottom = bar.maximum() - bar.value() < 8
+        super().resizeEvent(event)
+        self.doItemsLayout()
+        if at_bottom:
+            self.scrollToBottom()
+
+
+def _message_text(m: dict) -> str:
+    body = m.get("text") or ""
+    if m.get("media_type"):
+        extra = f"[{m['media_type']}]"
+        if m.get("media_name"):
+            extra += f" {m['media_name']}"
+        if m.get("media_size"):
+            extra += f" ({human_size(m['media_size'])})"
+        body = (body + "\n" if body else "") + extra + "\n双击下载附件"
+    return body or "（空消息）"
+
+
+class BubbleDelegate(QStyledItemDelegate):
+    """把每条消息画成左/右气泡，跟随浅色/深色主题。"""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+
+    def _measure(self, m: dict, font: QFont, width: int):
+        p = theme.P
+        fm = QFontMetrics(font)
+        max_text_w = max(180, min(560, int(max(420, width) * 0.62)))
+        br = fm.boundingRect(QRect(0, 0, max_text_w, 10000),
+                            Qt.TextWordWrap, _message_text(m))
+        bubble_w = min(max_text_w + 24, max(72, br.width() + 24))
+        bubble_h = max(38, br.height() + 20)
+        total_h = 8 + 16 + 4 + bubble_h + 12
+        return bubble_w, bubble_h, total_h
+
+    def sizeHint(self, option, index):
+        m = index.data(Qt.UserRole) or {}
+        width = self.view.viewport().width() if self.view else 760
+        return QSize(width, self._measure(m, option.font, width)[2])
+
+    def paint(self, painter, option, index):
+        m = index.data(Qt.UserRole) or {}
+        if not m:
+            return
+        p = theme.P
+        outgoing = bool(m.get("is_out"))
+        width = option.rect.width()
+        bubble_w, bubble_h, _ = self._measure(m, option.font, width)
+        adjusted = option.rect.adjusted(8, 0, -8, 0)
+        header_font = QFont(option.font)
+        header_font.setPointSizeF(max(8.0, option.font.pointSizeF() - 1.5))
+        hfm = QFontMetrics(header_font)
+
+        avatar_w = 0 if outgoing else 36
+        if outgoing:
+            bubble_x = adjusted.right() - bubble_w
+        else:
+            bubble_x = adjusted.left() + avatar_w + 8
+        head_y = adjusted.top() + 6
+        bubble_y = head_y + 20
+        bubble = QRect(bubble_x, bubble_y, bubble_w, bubble_h)
+
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+
+        if not outgoing:
+            av = QRect(adjusted.left() + 2, bubble_y - 2, 32, 32)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(p["PRIMARY_SOFT"]))
+            painter.drawEllipse(av)
+            painter.setPen(QPen(QColor(p["PRIMARY"])))
+            painter.setFont(header_font)
+            letter = ((m.get("sender_name") or "?").strip()[:1] or "?")
+            painter.drawText(av, Qt.AlignCenter, letter)
+
+        sender = m.get("sender_name") or ("我" if outgoing else "未知")
+        when = short_time(m.get("msg_date"))
+        prefix = m.get("_search_title") or ""
+        head = f"{prefix}  ·  {sender}  ·  {when}" if prefix else f"{sender}  ·  {when}"
+        painter.setFont(header_font)
+        painter.setPen(QPen(QColor(p["MUTED"])))
+        if outgoing:
+            painter.drawText(QRect(adjusted.left(), head_y, adjusted.width() - 4,
+                                  16), Qt.AlignRight | Qt.AlignVCenter, head)
+        else:
+            painter.drawText(QRect(bubble_x, head_y, adjusted.right() - bubble_x, 16),
+                             Qt.AlignLeft | Qt.AlignVCenter, head)
+
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(bubble), 14, 14)
+        painter.fillPath(path, QColor(p["BUBBLE_OUT"] if outgoing
+                                      else p["BUBBLE_IN"]))
+        if not outgoing:
+            painter.setPen(QPen(QColor(p["BORDER"]), 1))
+            painter.drawRoundedRect(bubble, 14, 14)
+
+        painter.setPen(QPen(QColor(p["BUBBLE_OUT_TEXT"] if outgoing
+                                   else p["BUBBLE_TEXT"])))
+        painter.setFont(option.font)
+        painter.drawText(QRect(bubble.left() + 12, bubble.top() + 9,
+                               bubble.width() - 24, bubble.height() - 18),
+                         Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
+                         _message_text(m))
+
+        painter.restore()
+
+
+class ChatDelegate(QStyledItemDelegate):
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+
+    def sizeHint(self, option, index):
+        return QSize(self.view.viewport().width() if self.view else 320, 74)
+
+    def paint(self, painter, option, index):
+        c = index.data(Qt.UserRole) or {}
+        if not c:
+            return
+        p = theme.P
+        selected = bool(option.state & QStyle.State_Selected)
+        hover = bool(option.state & QStyle.State_MouseOver)
+        rect = option.rect.adjusted(3, 3, -3, -3)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(Qt.NoPen)
+        if selected:
+            painter.setBrush(QColor(p["PRIMARY_SOFT"]))
+        elif hover:
+            painter.setBrush(QColor(p["HOVER"]))
+        else:
+            painter.setBrush(Qt.NoBrush)
+        if selected or hover:
+            painter.drawRoundedRect(rect, 12, 12)
+
+        av = QRect(rect.left() + 10, rect.top() + 17, 36, 36)
+        painter.setBrush(QColor(p["PRIMARY_SOFT"]))
+        painter.drawEllipse(av)
+        painter.setPen(QPen(QColor(p["PRIMARY"])))
+        title_font = QFont(option.font)
+        title_font.setBold(True)
+        title_font.setPointSizeF(option.font.pointSizeF() + 0.5)
+        painter.setFont(title_font)
+        letter = ((c.get("title") or "?").strip()[:1] or "?")
+        painter.drawText(av, Qt.AlignCenter, letter)
+
+        unread = int(c.get("unread") or 0)
+        left = rect.left() + 56
+        right = rect.right() - 12
+        if unread:
+            badge_font = QFont(option.font)
+            badge_font.setPointSizeF(max(8.0, option.font.pointSizeF() - 0.5))
+            bfm = QFontMetrics(badge_font)
+            badge_w = max(22, bfm.horizontalAdvance(str(unread)) + 12)
+            badge = QRect(rect.right() - 10 - badge_w, rect.top() + 15, badge_w, 20)
+            painter.setBrush(QColor(p["PRIMARY"]))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(badge, 10, 10)
+            painter.setPen(QPen(QColor("#ffffff")))
+            painter.setFont(badge_font)
+            painter.drawText(badge, Qt.AlignCenter, str(unread))
+            right -= badge_w + 8
+
+        painter.setFont(title_font)
+        painter.setPen(QPen(QColor(p["TEXT"])))
+        title = str(c.get("title") or "（无标题）")
+        elided = QFontMetrics(title_font).elidedText(title, Qt.ElideRight,
+                                                    max(40, right - left))
+        painter.drawText(QRect(left, rect.top() + 13, right - left, 20),
+                         Qt.AlignLeft | Qt.AlignVCenter, elided)
+
+        sub_font = QFont(option.font)
+        sub_font.setPointSizeF(max(8.0, option.font.pointSizeF() - 1.5))
+        painter.setFont(sub_font)
+        painter.setPen(QPen(QColor(p["MUTED"])))
+        kind = PEER_TEXT.get(c.get("peer_type"), c.get("peer_type") or "")
+        preview = (c.get("last_msg_text") or "暂无消息").replace("\n", " ")
+        sub = f"{kind}  ·  {preview}"
+        elided_sub = QFontMetrics(sub_font).elidedText(sub, Qt.ElideRight,
+                                                      max(40, right - left))
+        painter.drawText(QRect(left, rect.top() + 36, right - left, 18),
+                         Qt.AlignLeft | Qt.AlignVCenter, elided_sub)
+        painter.restore()
 
 
 class ArchivePage(QWidget):
@@ -27,23 +242,28 @@ class ArchivePage(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(12)
+        root.setSpacing(16)
 
         head = QHBoxLayout()
         title = QLabel("消息查看")
-        title.setStyleSheet(theme.TITLE_QSS)
+        theme.title(title)
         head.addWidget(title)
         head.addStretch(1)
         self.hint = QLabel("只读当前会话，退出后清空；不会写入数据库")
-        self.hint.setStyleSheet(theme.MUTED_QSS)
+        theme.muted(self.hint)
         head.addWidget(self.hint)
         root.addLayout(head)
 
-        bar = QHBoxLayout()
+        toolbar = QFrame()
+        toolbar.setObjectName("toolbar")
+        bar = QHBoxLayout(toolbar)
+        bar.setContentsMargins(12, 9, 12, 9)
+        bar.setSpacing(8)
         bar.addWidget(QLabel("账号"))
         self.cb_account = QComboBox()
-        self.cb_account.setMinimumWidth(190)
+        self.cb_account.setMinimumWidth(170)
         bar.addWidget(self.cb_account)
+        bar.addSpacing(4)
         bar.addWidget(QLabel("类型"))
         self.cb_type = QComboBox()
         self.cb_type.addItem("全部", "")
@@ -57,52 +277,74 @@ class ArchivePage(QWidget):
         bar.addWidget(self.search, 1)
         self.btn_sync = QPushButton("同步会话")
         self.btn_sync.setProperty("variant", "primary")
-        self.btn_hist = QPushButton("拉取历史")
-        self.btn_more = QPushButton("加载更早")
-        self.btn_read = QPushButton("标记已读")
-        for b in (self.btn_sync, self.btn_hist, self.btn_more, self.btn_read):
-            bar.addWidget(b)
-        root.addLayout(bar)
+        bar.addWidget(self.btn_sync)
+        root.addWidget(toolbar)
 
         split = QSplitter(Qt.Horizontal)
-        left = QWidget()
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(10)
+
+        left = QFrame()
+        left.setObjectName("card")
         lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
-        lv.setSpacing(6)
+        lv.setContentsMargins(14, 14, 14, 12)
+        lv.setSpacing(8)
+        left_head = QHBoxLayout()
         self.lbl_chats = QLabel("会话")
-        self.lbl_chats.setStyleSheet(theme.CARD_TITLE_QSS)
-        lv.addWidget(self.lbl_chats)
-        self.chat_list = QListWidget()
-        self.chat_list.setWordWrap(True)
+        theme.card_title(self.lbl_chats)
+        left_head.addWidget(self.lbl_chats)
+        left_head.addStretch(1)
+        self.lbl_count = QLabel("0 个")
+        theme.muted(self.lbl_count)
+        left_head.addWidget(self.lbl_count)
+        lv.addLayout(left_head)
+        self.chat_list = ChatList()
+        self.chat_list.setItemDelegate(ChatDelegate(self.chat_list))
         lv.addWidget(self.chat_list, 1)
         split.addWidget(left)
 
-        right = QWidget()
+        right = QFrame()
+        right.setObjectName("card")
         rv = QVBoxLayout(right)
-        rv.setContentsMargins(0, 0, 0, 0)
-        rv.setSpacing(6)
+        rv.setContentsMargins(14, 14, 14, 12)
+        rv.setSpacing(10)
+        right_head = QHBoxLayout()
+        right_head.setSpacing(6)
         self.lbl_title = QLabel("选择一个会话查看消息")
-        self.lbl_title.setStyleSheet(theme.CARD_TITLE_QSS)
-        rv.addWidget(self.lbl_title)
-        self.msg_view = QListWidget()
-        self.msg_view.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.msg_view.setWordWrap(True)
-        self.msg_view.setSpacing(8)
+        theme.card_title(self.lbl_title)
+        right_head.addWidget(self.lbl_title, 1)
+        self.btn_hist = QPushButton("拉取历史")
+        self.btn_more = QPushButton("加载更早")
+        self.btn_read = QPushButton("标记已读")
+        for b in (self.btn_hist, self.btn_more, self.btn_read):
+            b.setMinimumHeight(30)
+            right_head.addWidget(b)
+        rv.addLayout(right_head)
+
+        self.msg_view = MessageList()
+        self.msg_view.setItemDelegate(BubbleDelegate(self.msg_view))
+        self.msg_view.setSelectionMode(QAbstractItemView.SingleSelection)
         rv.addWidget(self.msg_view, 1)
 
         box = QHBoxLayout()
+        box.setSpacing(10)
         self.composer = QPlainTextEdit()
-        self.composer.setPlaceholderText(
-            "输入回复内容。发送按 Telegram 普通用户权限投递，仅单条人工发送。")
-        self.composer.setMaximumHeight(92)
+        self.composer.setPlaceholderText("输入消息，Ctrl+Enter 发送…")
+        self.composer.setMaximumHeight(86)
+        self.composer.setMinimumHeight(52)
         self.btn_send = QPushButton("发送")
         self.btn_send.setProperty("variant", "primary")
-        self.btn_send.setMinimumHeight(40)
+        self.btn_send.setFixedWidth(82)
+        self.btn_send.setMinimumHeight(52)
         box.addWidget(self.composer, 1)
         box.addWidget(self.btn_send)
         rv.addLayout(box)
+        self.send_hint = QLabel("仅单条人工发送，不会自动投递")
+        theme.muted(self.send_hint)
+        self.send_hint.setAlignment(Qt.AlignRight)
+        rv.addWidget(self.send_hint)
         split.addWidget(right)
-        split.setSizes([330, 720])
+        split.setSizes([310, 760])
         root.addWidget(split, 1)
 
         self.cb_account.currentIndexChanged.connect(self._account_changed)
@@ -154,21 +396,21 @@ class ArchivePage(QWidget):
         else:
             chats = self.backend.store.list_chats(self.account_filter, ptype, keyword)
         self.chats = chats
+        self.lbl_count.setText(f"{len(chats)} 个")
         keep = (self.chat or {}).get("id")
         self.chat_list.blockSignals(True)
         self.chat_list.clear()
         for c in chats:
-            text = f"{c['title'] or '（无标题）'}  ·  {PEER_TEXT.get(c['peer_type'], c['peer_type'])}"
-            if c["unread"]:
-                text += f"  ·  {c['unread']} 未读"
-            item = QListWidgetItem(text)
+            item = QListWidgetItem("")
             item.setData(Qt.UserRole, c)
+            item.setSizeHint(QSize(self.chat_list.viewport().width(), 74))
             if self.account_filter is None:
                 acc = self.backend.store.get_account(c["account_id"])
                 if acc:
                     item.setToolTip(f"账号：{acc['label'] or acc['phone']}")
             self.chat_list.addItem(item)
         self.chat_list.blockSignals(False)
+        self.chat_list.doItemsLayout()
         if not chats:
             self.chat = None
             self.msg_view.clear()
@@ -200,17 +442,18 @@ class ArchivePage(QWidget):
         rows = self.backend.store.search_messages(
             keyword, account_id=self.account_filter, limit=150)
         self._search_mode = True
-        self.lbl_title.setText(f"消息搜索：“{keyword}” · {len(rows)} 条结果（双击打开会话）")
+        self.lbl_title.setText(f"搜索：“{keyword}” · {len(rows)} 条结果")
         self.msg_view.clear()
         self.search_results = rows
         for m in rows:
             chat = self.backend.store.get_chat(m["chat_id"])
             title = chat["title"] if chat else "会话"
-            sender = m["sender_name"] or ("我" if m["is_out"] else "未知")
-            item = QListWidgetItem(
-                f"{title}  ·  {sender}  ·  {short_time(m['msg_date'])}\n{m['text'] or '[附件]'}")
-            item.setData(Qt.UserRole, m)
+            item = QListWidgetItem("")
+            vm = dict(m)
+            vm["_search_title"] = title
+            item.setData(Qt.UserRole, vm)
             self.msg_view.addItem(item)
+        self.msg_view.doItemsLayout()
         self.hint.setText(f"在本次缓存中找到 {len(rows)} 条包含“{keyword}”的消息")
 
     def _open_search_result(self, m: dict):
@@ -237,27 +480,14 @@ class ArchivePage(QWidget):
     def _render(self):
         self.msg_view.clear()
         for m in self.messages:
-            sender = m["sender_name"] or ""
-            if m["is_out"]:
-                sender = "我"
-            when = short_time(m["msg_date"])
-            head = f"{sender or '未知'}    {when}"
-            body = m["text"] or ""
-            if m["media_type"]:
-                extra = f"[{m['media_type']}]"
-                if m["media_name"]:
-                    extra += f" {m['media_name']}"
-                if m["media_size"]:
-                    extra += f" ({human_size(m['media_size'])})"
-                body = (body + "\n" if body else "") + extra
-            item = QListWidgetItem(f"{head}\n{body}")
+            item = QListWidgetItem("")
             item.setData(Qt.UserRole, m)
-            if m["is_out"]:
-                item.setForeground(theme.color("MUTED"))
-            if m["media_type"]:
+            if m.get("media_type"):
                 item.setToolTip("双击下载附件")
             self.msg_view.addItem(item)
+        self.msg_view.doItemsLayout()
         self.msg_view.scrollToBottom()
+        QTimer.singleShot(0, self.msg_view.scrollToBottom)
 
     # ---------------- 操作 ----------------
     def sync_chats(self):
@@ -366,3 +596,6 @@ class ArchivePage(QWidget):
         elif event_type == "message_sent":
             if self.chat and payload.get("account_id") == self.chat["account_id"]:
                 QTimer.singleShot(0, self.reload_messages)
+        elif event_type == "settings_changed":
+            self.chat_list.viewport().update()
+            self.msg_view.viewport().update()
