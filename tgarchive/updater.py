@@ -19,6 +19,9 @@ from . import __version__
 from .paths import app_dir, data_dir
 
 API = "https://api.github.com"
+PAGES = "https://notseechangan.github.io/Telegram-Archive"
+MANIFEST_URL = f"{PAGES}/updates/latest.json"
+MIRROR_PREFIXES = ("https://ghproxy.net/", "https://ghfast.top/")
 
 DEFAULT_REPO = {"owner": "NotSeeChangAn", "repo": "Telegram-Archive"}
 
@@ -31,6 +34,23 @@ def _repo(settings: dict) -> tuple[str, str]:
     owner = (settings.get("update_owner") or DEFAULT_REPO["owner"]).strip()
     repo = (settings.get("update_repo") or DEFAULT_REPO["repo"]).strip()
     return owner, repo
+
+
+def internal_signature(root: Path | None = None) -> str:
+    """运行库目录的轻量指纹：文件名 + 大小，用于判断只换 EXE 是否安全。"""
+    if root is None:
+        root = app_dir() / "_internal"
+    if not root.exists():
+        return ""
+    h = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if p.is_file():
+            rel = p.relative_to(root).as_posix()
+            h.update(rel.encode("utf-8"))
+            h.update(b"\0")
+            h.update(str(p.stat().st_size).encode())
+            h.update(b"\n")
+    return h.hexdigest()[:16]
 
 
 def _req(url: str, token: str = "", proxy: str | None = None) -> bytes:
@@ -71,44 +91,77 @@ def version_tuple(text: str) -> tuple:
     return tuple(parts or [0])
 
 
-def check_update(settings: dict) -> dict:
-    owner, repo = _repo(settings)
-    token = settings.get("update_token") or ""
-    proxy = settings.get("update_proxy") or ""
-    raw = _req(f"{API}/repos/{owner}/{repo}/releases/latest", token, proxy)
+def _check_manifest(settings: dict) -> dict:
+    """Pages 上的静态更新清单，作为无法访问 GitHub API 时的备用源。"""
+    raw = _req(MANIFEST_URL, "", settings.get("update_proxy") or "")
     data = json.loads(raw.decode("utf-8"))
-    latest = str(data.get("tag_name") or "").lstrip("vV")
-    notes = data.get("body") or ""
+    latest = str(data.get("version") or data.get("tag_name") or "").lstrip("vV")
     assets = []
     for a in data.get("assets") or []:
         assets.append({
             "name": a.get("name", ""),
             "size": int(a.get("size") or 0),
-            "url": a.get("browser_download_url", ""),
+            "url": a.get("url", ""),
             "digest": (a.get("digest") or "").replace("sha256:", ""),
         })
-    exe = next((a for a in assets if a["name"].lower().endswith(".zip")
-                and ("exe" in a["name"].lower() or "win" in a["name"].lower())), None)
-    if exe is None:
-        exe = next((a for a in assets if a["name"].lower().endswith(".zip")), None)
+    patch = next((a for a in assets if a["name"].lower().endswith(".zip")
+                  and "patch" in a["name"].lower()), None)
+    full = next((a for a in assets if a["name"].lower().endswith(".zip")
+                 and ("exe" in a["name"].lower() or "win" in a["name"].lower())), None)
+    if full is None:
+        full = next((a for a in assets if a["name"].lower().endswith(".zip")), None)
     return {
-        "current": __version__, "latest": latest, "notes": notes,
+        "current": __version__, "latest": latest, "notes": data.get("notes", ""),
         "published_at": data.get("published_at", ""),
         "html_url": data.get("html_url", ""),
-        "prerelease": bool(data.get("prerelease")),
-        "assets": assets, "asset": exe,
+        "prerelease": False, "assets": assets, "asset": full, "patch": patch,
         "has_update": version_tuple(latest) > version_tuple(__version__),
     }
 
 
-def download(asset: dict, settings: dict, progress=None, token: str = "") -> str:
-    url = asset.get("url")
-    if not url:
-        raise UpdateError("这个 Release 没有可下载的 ZIP 资产。")
-    target_dir = data_dir() / "updates"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target = target_dir / asset["name"]
-    tmp = target.with_suffix(".part")
+def check_update(settings: dict) -> dict:
+    owner, repo = _repo(settings)
+    token = settings.get("update_token") or ""
+    proxy = settings.get("update_proxy") or ""
+    try:
+        raw = _req(f"{API}/repos/{owner}/{repo}/releases/latest", token, proxy)
+        data = json.loads(raw.decode("utf-8"))
+        latest = str(data.get("tag_name") or "").lstrip("vV")
+        notes = data.get("body") or ""
+        assets = []
+        for a in data.get("assets") or []:
+            assets.append({
+                "name": a.get("name", ""),
+                "size": int(a.get("size") or 0),
+                "url": a.get("browser_download_url", ""),
+                "digest": (a.get("digest") or "").replace("sha256:", ""),
+            })
+        patch = next((a for a in assets if a["name"].lower().endswith(".zip")
+                      and "patch" in a["name"].lower()), None)
+        exe = next(
+            (a for a in assets if a["name"].lower().endswith(".zip")
+             and ("exe" in a["name"].lower() or "win" in a["name"].lower())),
+            None)
+        if exe is None:
+            exe = next((a for a in assets if a["name"].lower().endswith(".zip")
+                        and "patch" not in a["name"].lower()), None)
+        return {
+            "current": __version__, "latest": latest, "notes": notes,
+            "published_at": data.get("published_at", ""),
+            "html_url": data.get("html_url", ""),
+            "prerelease": bool(data.get("prerelease")),
+            "assets": assets, "asset": exe, "patch": patch,
+            "has_update": version_tuple(latest) > version_tuple(__version__),
+        }
+    except UpdateError as exc:
+        # GitHub API 被墙或触发限流时，走 Pages 上的静态清单。
+        if (owner, repo) == (DEFAULT_REPO["owner"], DEFAULT_REPO["repo"]):
+            return _check_manifest(settings)
+        raise exc
+
+
+def _download_one(url: str, target: Path, settings: dict, token: str,
+                  progress=None) -> None:
     proxy = settings.get("update_proxy") or ""
     handlers = []
     if proxy:
@@ -117,11 +170,11 @@ def download(asset: dict, settings: dict, progress=None, token: str = "") -> str
     req = urllib.request.Request(url, headers={
         "User-Agent": f"TelegramArchive/{__version__}",
         "Accept": "application/octet-stream"})
-    if token:
+    if token and url.startswith("https://github.com/"):
         req.add_header("Authorization", f"Bearer {token}")
     try:
-        with opener.open(req, timeout=60) as resp, open(tmp, "wb") as f:
-            total = int(resp.headers.get("Content-Length") or asset.get("size") or 0)
+        with opener.open(req, timeout=20) as resp, open(target, "wb") as f:
+            total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             while True:
                 chunk = resp.read(256 * 1024)
@@ -131,15 +184,61 @@ def download(asset: dict, settings: dict, progress=None, token: str = "") -> str
                 done += len(chunk)
                 if progress:
                     progress(done, total)
-    except urllib.error.URLError as e:
-        raise UpdateError(f"下载失败：{e.reason}") from e
-    tmp.replace(target)
-    digest = hashlib.sha256(target.read_bytes()).hexdigest()
-    expected = asset.get("digest") or ""
-    if expected and digest != expected:
-        target.unlink(missing_ok=True)
-        raise UpdateError("SHA-256 校验失败，更新包可能已损坏。")
-    return str(target)
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise UpdateError(f"{e}") from e
+
+
+def download(asset: dict, settings: dict, progress=None, token: str = "",
+             status=None) -> str:
+    """按“Pages 镜像 → GitHub 直连 → 公共镜像”顺序尝试，适配无 VPN 环境。"""
+    url = asset.get("url")
+    name = asset.get("name") or "update.zip"
+    if not name.lower().endswith(".zip"):
+        raise UpdateError("更新资产不是 ZIP 文件。")
+    target_dir = data_dir() / "updates"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / name
+    tmp = target.with_suffix(".part")
+
+    candidates: list[tuple[str, str]] = []
+    custom = (settings.get("update_mirror") or "").strip()
+    if custom:
+        candidates.append(("自定义镜像", custom.rstrip("/") + "/" + (url or "")))
+    candidates.append(("更新镜像", f"{PAGES}/updates/{name}"))
+    if url:
+        candidates.append(("GitHub 直连", url))
+    if url:
+        for prefix in MIRROR_PREFIXES:
+            candidates.append(("公共镜像", prefix + url))
+    seen_urls = set()
+    ordered: list[tuple[str, str]] = []
+    for label, u in candidates:
+        if u and u not in seen_urls:
+            seen_urls.add(u)
+            ordered.append((label, u))
+    errors = []
+    for label, u in ordered:
+        if status:
+            status(f"正在通过{label}下载更新包…")
+        try:
+            tmp.unlink(missing_ok=True)
+            _download_one(u, tmp, settings, token, progress)
+            digest = hashlib.sha256(tmp.read_bytes()).hexdigest()
+            expected = (asset.get("digest") or "").lower()
+            if expected and digest != expected:
+                tmp.unlink(missing_ok=True)
+                raise UpdateError("SHA-256 校验失败，更新包可能已损坏")
+            tmp.replace(target)
+            return str(target)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{label}：{e}")
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    detail = "；".join(errors[-3:])
+    raise UpdateError("更新包下载失败，已尝试所有线路。"
+                      f"{(' ' + detail) if detail else ''}")
 
 
 def verify_zip(path: str) -> str:
@@ -157,6 +256,25 @@ def verify_zip(path: str) -> str:
     return names[0] if names else ""
 
 
+def patch_manifest(path: str) -> dict | None:
+    """若 ZIP 是只替换 EXE 的补丁，返回并校验其补丁清单。"""
+    p = Path(path)
+    try:
+        with zipfile.ZipFile(p) as zf:
+            names = zf.namelist()
+            if "patch.json" not in names:
+                return None
+            data = json.loads(zf.read("patch.json").decode("utf-8"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    if data.get("type") != "exe_only":
+        return None
+    expected = data.get("internal_sig") or ""
+    if expected and expected != internal_signature():
+        raise UpdateError("当前程序运行库与补丁不匹配，需要下载完整更新包。")
+    return data
+
+
 def launch_helper(zip_path: str, expected_sha: str = "") -> int:
     """用当前可执行文件启动独立更新进程，主程序退出后由它替换文件。"""
     if not getattr(sys, "frozen", False):
@@ -164,15 +282,24 @@ def launch_helper(zip_path: str, expected_sha: str = "") -> int:
     args = ["--update-apply", "--zip", zip_path, "--pid", str(os.getpid())]
     if expected_sha:
         args += ["--sha256", expected_sha]
-    if getattr(sys, "frozen", False):
-        exe = sys.executable
-        sub = [exe, *args]
-        cwd = str(app_dir())
-    else:
-        sub = [sys.executable, str(app_dir() / "main.py"), *args]
-        cwd = str(app_dir())
-    flags = 0x00000008  # DETACHED_PROCESS
-    proc = subprocess.Popen(sub, cwd=cwd, creationflags=flags, close_fds=True)
+    # Windows 会锁定正在运行的 EXE，helper 必须从临时副本启动；
+    # PyInstaller 是 onedir 模式，只复制 EXE 会缺少 _internal 而无法运行。
+    helper_root = Path(tempfile.gettempdir())
+    for old in helper_root.glob("tgarchive_helper_*"):
+        try:
+            if old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+            else:
+                old.unlink()
+        except OSError:
+            pass
+    helper_dir = Path(tempfile.mkdtemp(prefix="tgarchive_helper_"))
+    ignore = shutil.ignore_patterns("data", "backups", "data_dir.txt")
+    shutil.copytree(app_dir(), helper_dir / "app", ignore=ignore)
+    helper = helper_dir / "app" / Path(sys.executable).name
+    env = dict(os.environ, TGARCHIVE_HOME=str(app_dir()))
+    proc = subprocess.Popen([str(helper), *args], cwd=str(app_dir()), env=env,
+                            creationflags=0x00000008, close_fds=True)
     return proc.pid
 
 
@@ -189,6 +316,13 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
         except OSError:
             pass
 
+    def restart_old():
+        try:
+            subprocess.Popen([sys.executable], cwd=str(app_dir()),
+                             creationflags=0x00000008)
+        except Exception:  # noqa: BLE001
+            pass
+
     log(f"更新进程启动，等待主程序 {pid} 退出")
     for _ in range(120):
         if not _alive(pid):
@@ -198,9 +332,14 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
         log("主程序未在 60 秒内退出，放弃更新")
         return 2
     p = Path(zip_path)
+    if not p.exists():
+        log("更新包不存在")
+        restart_old()
+        return 3
     digest = hashlib.sha256(p.read_bytes()).hexdigest()
     if expected_sha and digest != expected_sha:
         log("SHA-256 不匹配，拒绝安装")
+        restart_old()
         return 3
     staging = Path(tempfile.mkdtemp(prefix="tgarchive_update_"))
     backup = None
@@ -210,10 +349,32 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
             zf.extractall(staging)
         roots = list(staging.iterdir())
         build = roots[0] if len(roots) == 1 and roots[0].is_dir() else staging
-        exe = _find_exe(build)
-        if exe is None:
-            log("更新包内没有可执行文件")
-            return 4
+        manifest = None
+        mp = staging / "patch.json"
+        if not mp.exists():
+            mp = build / "patch.json"
+        if mp.exists():
+            try:
+                manifest = json.loads(mp.read_text("utf-8"))
+            except (OSError, ValueError):
+                manifest = None
+        if manifest and manifest.get("type") == "exe_only":
+            sig = manifest.get("internal_sig") or ""
+            if sig and sig != internal_signature():
+                log("运行库指纹与补丁不匹配，拒绝只替换 EXE")
+                restart_old()
+                return 7
+            exe = _find_exe(build)
+            if exe is None:
+                log("补丁包内没有可执行文件")
+                restart_old()
+                return 4
+        else:
+            exe = _find_exe(build)
+            if exe is None:
+                log("更新包内没有可执行文件")
+                restart_old()
+                return 4
         backup = data_dir() / "backups" / f"program_{datetime.now():%Y%m%d_%H%M%S}"
         backup.mkdir(parents=True, exist_ok=True)
         log(f"备份当前程序到 {backup}")
@@ -226,23 +387,37 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
                 shutil.copytree(item, target, dirs_exist_ok=True)
             else:
                 shutil.copy2(item, target)
-        # 替换：先移走再复制，避开运行中的锁定文件
-        for item in list(app_dir().iterdir()):
-            if item.name in preserve:
-                continue
-            if item.is_dir():
-                shutil.rmtree(item, ignore_errors=True)
-            else:
-                try:
-                    item.unlink()
-                except OSError:
-                    pass
-        for item in build.iterdir():
-            target = app_dir() / item.name
-            if item.is_dir():
-                shutil.copytree(item, target, dirs_exist_ok=True)
-            else:
-                shutil.copy2(item, target)
+        is_patch = bool(manifest and manifest.get("type") == "exe_only")
+        if is_patch:
+            log("只替换补丁列出的程序文件")
+            for item in build.iterdir():
+                if item.name == "patch.json":
+                    continue
+                target = app_dir() / item.name
+                if item.is_dir():
+                    shutil.copytree(item, target, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(item, target)
+        else:
+            # 完整包：先移走再复制，避开运行中的锁定文件
+            for item in list(app_dir().iterdir()):
+                if item.name in preserve:
+                    continue
+                if item.is_dir():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    try:
+                        item.unlink()
+                    except OSError:
+                        pass
+            for item in build.iterdir():
+                if item.name == "patch.json":
+                    continue
+                target = app_dir() / item.name
+                if item.is_dir():
+                    shutil.copytree(item, target, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(item, target)
         log("文件替换完成，启动新版本")
         marker = data_dir() / "startup_ok"
         try:
@@ -276,7 +451,7 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
                     else:
                         shutil.copy2(item, target)
                 if exe is not None:
-                    subprocess.Popen([str(app_dir() / exe.name)], cwd=str(app_dir()),
+                    subprocess.Popen([sys.executable], cwd=str(app_dir()),
                                      creationflags=0x00000008)
         except Exception as e2:  # noqa: BLE001
             log(f"回滚失败：{e2}")

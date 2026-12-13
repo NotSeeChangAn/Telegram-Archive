@@ -1,11 +1,16 @@
 """路径：程序目录与用户数据目录分离，支持自定义数据目录。"""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 
 def app_dir() -> Path:
+    # 更新 helper 从临时副本运行，需要通过环境变量指回真实程序目录。
+    override = os.environ.get("TGARCHIVE_HOME")
+    if override:
+        return Path(override).resolve()
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent

@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 
 class Backend(QObject):
     event = Signal(str, dict)
+    update_progress = Signal(int, int)
+    update_stage = Signal(str)
     _bg_done = Signal(object)
 
     def __init__(self, store: Store | None = None):

@@ -146,6 +146,52 @@ def test_secret_roundtrip():
     assert decode_secret("") == ""
 
 
+def test_app_dir_env_override(monkeypatch, tmp_path):
+    from tgarchive import paths
+
+    monkeypatch.setenv("TGARCHIVE_HOME", str(tmp_path))
+    assert paths.app_dir() == tmp_path.resolve()
+
+
+def test_patch_manifest_and_incompatible(tmp_path):
+    import zipfile
+
+    z = tmp_path / "patch.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Telegram_Archive.exe", b"fake")
+        zf.writestr("patch.json", json.dumps({
+            "type": "exe_only", "version": "1.0.5", "internal_sig": ""}))
+    assert updater.patch_manifest(z)["type"] == "exe_only"
+
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("Telegram_Archive.exe", b"fake")
+        zf.writestr("patch.json", json.dumps({
+            "type": "exe_only", "version": "1.0.5", "internal_sig": "deadbeef"}))
+    with pytest.raises(updater.UpdateError):
+        updater.patch_manifest(z)
+
+
+def test_download_falls_back_from_pages(monkeypatch, tmp_path):
+    payload = b"update-bytes"
+    digest = __import__("hashlib").sha256(payload).hexdigest()
+    seen = []
+
+    def fake(url, target, settings, token, progress=None):
+        seen.append(url)
+        if url.startswith(updater.PAGES):
+            raise updater.UpdateError("pages unavailable")
+        target.write_bytes(payload)
+
+    monkeypatch.setattr(updater, "_download_one", fake)
+    monkeypatch.setattr(updater, "data_dir", lambda: tmp_path)
+    asset = {"name": "x.zip", "url": "https://github.com/a/b/x.zip",
+             "size": len(payload), "digest": digest}
+    out = updater.download(asset, {}, status=lambda s: None)
+    assert Path(out).read_bytes() == payload
+    assert seen[0].startswith(updater.PAGES)
+    assert any("github.com" in u for u in seen)
+
+
 def test_login_watchdog_starts_on_background_loop(store):
     """登录回调在普通线程里，看门狗必须切回 asyncio 线程再创建任务。"""
     manager = Manager(store, {"api_id": 1, "api_hash": "x"}, lambda *a: None)

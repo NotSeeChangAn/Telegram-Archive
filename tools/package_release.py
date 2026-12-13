@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import sys
 import zipfile
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tgarchive import __version__  # noqa: E402
+from tgarchive.updater import internal_signature  # noqa: E402
 DIST = ROOT / "dist" / "Telegram_Archive"
 RELEASE = ROOT / "release"
 
@@ -71,8 +73,46 @@ def main() -> int:
                  skip=("__pycache__",))
     print("源码包:", src_zip, src_zip.stat().st_size)
 
+    patch_zip = RELEASE / f"TelegramArchive_Patch_v{__version__}.zip"
+    exe = DIST / "Telegram_Archive.exe"
+    patch_meta = {
+        "type": "exe_only",
+        "version": __version__,
+        "internal_sig": internal_signature(DIST / "_internal"),
+        "files": ["Telegram_Archive.exe"],
+    }
+    with zipfile.ZipFile(patch_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.write(exe, "Telegram_Archive.exe")
+        zf.writestr("patch.json", json.dumps(patch_meta, ensure_ascii=False, indent=2))
+    print("补丁包:", patch_zip, patch_zip.stat().st_size)
+
+    notes = ""
+    changelog = ROOT / "CHANGELOG.md"
+    if changelog.exists():
+        text = changelog.read_text("utf-8")
+        marker = f"## v{__version__}"
+        if marker in text:
+            notes = text.split(marker, 1)[1].split("## v", 1)[0].strip()
+    tag = f"v{__version__}"
+    base = f"https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/{tag}"
+    manifest = {
+        "version": __version__,
+        "tag_name": tag,
+        "notes": notes,
+        "published_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "html_url": f"https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/{tag}",
+        "assets": [
+            {"name": p.name, "size": p.stat().st_size,
+             "url": f"{base}/{p.name}", "digest": sha256(p)}
+            for p in (exe_zip, patch_zip)
+        ],
+    }
+    (RELEASE / "latest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
+    print("更新清单:", RELEASE / "latest.json")
+
     sums = RELEASE / "SHA256SUMS.txt"
-    lines = [f"{sha256(p)}  {p.name}" for p in (exe_zip, src_zip)]
+    lines = [f"{sha256(p)}  {p.name}" for p in (exe_zip, src_zip, patch_zip)]
     sums.write_text("\n".join(lines) + "\n", "utf-8")
     print(sums.read_text("utf-8"))
     print("生成时间:", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
