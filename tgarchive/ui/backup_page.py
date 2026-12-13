@@ -99,8 +99,10 @@ class BackupPage(QWidget):
                                     "导入前也会留存一份 pre_restore 快照。")
         row5 = QHBoxLayout()
         self.btn_make = QPushButton("立即备份本机")
+        self.btn_restore_local = QPushButton("恢复选中快照")
         self.btn_refresh = QPushButton("刷新列表")
         row5.addWidget(self.btn_make)
+        row5.addWidget(self.btn_restore_local)
         row5.addWidget(self.btn_refresh)
         row5.addStretch(1)
         ll.addLayout(row5)
@@ -120,6 +122,7 @@ class BackupPage(QWidget):
         self.btn_pick.clicked.connect(self.pick_backup)
         self.btn_import.clicked.connect(self.do_import)
         self.btn_make.clicked.connect(self.make_local)
+        self.btn_restore_local.clicked.connect(self.restore_local)
         self.btn_refresh.clicked.connect(self.reload_local)
         self.reload_local()
 
@@ -189,6 +192,9 @@ class BackupPage(QWidget):
                 "恢复会替换本机数据库与账号 Session。\n"
                 "当前数据会先自动备份到 backups 目录。\n\n确定继续？") != QMessageBox.Yes:
             return
+        self._begin_restore(path, password)
+
+    def _begin_restore(self, path: str, password: str):
         self.btn_import.setEnabled(False)
         self.hint.setText("正在停止后台账号连接…")
         try:
@@ -201,6 +207,30 @@ class BackupPage(QWidget):
             pass
         self.backend.run_bg(lambda: backup.restore_backup(path, password),
                             self._import_done)
+
+    def restore_local(self):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            QMessageBox.information(self, "提示", "请先在列表中选择一个本机快照。")
+            return
+        row = rows[0].row()
+        item = self.table.item(row, 0)
+        if item is None:
+            return
+        path = item.data(Qt.UserRole)
+        name = Path(path).name
+        if name.startswith(("auto_", "pre_restore_", "manual_")):
+            password = "local-manual" if name.startswith("manual_") else "auto-local"
+        else:
+            password = self.pwd_import.text().strip()
+            if not password:
+                QMessageBox.information(self, "提示", "请输入该备份的密码。")
+                return
+        if QMessageBox.question(
+                self, "恢复本机快照",
+                f"用「{name}」替换当前数据？\n当前数据会先自动备份。") != QMessageBox.Yes:
+            return
+        self._begin_restore(path, password)
 
     def _import_done(self, result, error):
         self.btn_import.setEnabled(True)

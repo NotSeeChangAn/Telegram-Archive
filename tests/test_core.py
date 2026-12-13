@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from tgarchive import backup, updater
-from tgarchive.settings import decode_secret, encode_secret
+from tgarchive.settings import (decode_secret, encode_secret, load_settings,
+                                save_settings)
 from tgarchive.store import Store
 
 
@@ -98,6 +99,33 @@ def test_corrupt_backup_rejected(monkeypatch, tmp_path):
     bad.write_bytes(b"not a zip")
     with pytest.raises(backup.BackupError):
         backup.inspect_backup(bad)
+
+
+def test_group_field(store):
+    aid = store.add_account("+8613800000003", "分组号", "工作")
+    assert store.get_account(aid)["group_name"] == "工作"
+    store.update_account(aid, group_name="生活")
+    assert store.get_account(aid)["group_name"] == "生活"
+
+
+def test_settings_roundtrip(tmp_path):
+    path = tmp_path / "settings.json"
+    cfg = {"api_id": 123, "api_hash": "f" * 32, "proxy_enabled": True,
+           "proxy_type": "socks5", "proxy_host": "127.0.0.1", "proxy_port": 1080,
+           "proxy_username": "u", "proxy_password": "p", "theme": "dark",
+           "update_owner": "o", "update_repo": "r", "update_token": "tok",
+           "update_proxy": "http://127.0.0.1:8080"}
+    save_settings(cfg, path)
+    loaded = load_settings(path)
+    assert loaded["api_hash"] == "f" * 32
+    assert loaded["proxy_enabled"] is True
+    assert loaded["proxy_password"] == "p"
+    assert loaded["update_token"] == "tok"
+    assert loaded["update_repo"] == "r"
+    raw = json.loads(path.read_text("utf-8"))
+    text = path.read_text("utf-8")
+    assert '"update_token":' not in text and '"api_hash":' not in text
+    assert raw["api_hash_enc"].startswith(("dpapi:", "b64:"))
 
 
 @pytest.mark.parametrize("a,b,expected", [

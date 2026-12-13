@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from .. import __version__
+from .. import __version__, backup
 from . import theme
 from .about_page import AboutPage
 from .accounts_page import AccountsPage
@@ -124,9 +124,8 @@ class MainWindow(QMainWindow):
             self.hide()
         if self.backend.settings.get("auto_restore", True):
             QTimer.singleShot(3000, self._auto_restore)
-        self.backend.run_bg(
-            lambda: __import__("tgarchive.backup", fromlist=["auto_backup"])
-            .auto_backup(self.backend.settings))
+        self.backend.run_bg(lambda: backup.auto_backup(self.backend.settings),
+                            lambda result, error: None)
 
     def _auto_restore(self):
         accounts = [a for a in self.backend.store.list_accounts()
