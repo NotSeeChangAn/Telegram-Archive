@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.7
+telethon>=1.36
+cryptography>=42
+argon2-cffi>=23
+qrcode>=7.4

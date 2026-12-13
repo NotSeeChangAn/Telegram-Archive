@@ -1,0 +1,116 @@
+"""核心逻辑测试：数据库、加密备份、版本比较、敏感配置。"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from tgarchive import backup, updater
+from tgarchive.settings import decode_secret, encode_secret
+from tgarchive.store import Store
+
+
+@pytest.fixture()
+def store(tmp_path):
+    s = Store(tmp_path / "test.db")
+    yield s
+    s.close()
+
+
+def test_account_and_message(store):
+    aid = store.add_account("+8613800000001", "工作号")
+    assert store.get_account(aid)["label"] == "工作号"
+    chat_id = store.upsert_chat(aid, 42, "user", "小明", "ming", 2,
+                                "2026-12-13 10:00:00", "你好", "小明")
+    assert store.chat_by_peer(aid, 42)["unread"] == 2
+    payload = {"account_id": aid, "peer_id": 42, "peer_type": "user",
+               "title": "小明", "msg_id": 7, "sender_id": 9, "sender_name": "小明",
+               "is_out": 0, "text": "新消息", "msg_date": "2026-12-13 10:05:00"}
+    info = store.ingest(payload)
+    assert info["is_new"] and info["unread"] == 3
+    assert store.ingest(payload)["is_new"] is False
+    assert store.list_messages(chat_id)[0]["text"] == "新消息"
+    assert store.recent_messages()[0]["title"] == "小明"
+    store.set_chat_unread(chat_id, 0)
+    assert store.unread_total(aid) == 0
+
+
+def test_history_does_not_bump_unread(store):
+    aid = store.add_account("+8613800000002")
+    store.save_history({"account_id": aid, "peer_id": 88, "peer_type": "group",
+                        "title": "群", "msg_id": 3, "text": "历史",
+                        "msg_date": "2026-01-01 00:00:00"})
+    chat = store.chat_by_peer(aid, 88)
+    assert chat["unread"] == 0
+    assert store.stats()["messages"] == 1
+
+
+def _patch_backup_dirs(monkeypatch, tmp_path):
+    paths = {name: (lambda p=p: p) for name, p in {
+        "db_path": tmp_path / "archive.db",
+        "settings_path": tmp_path / "settings.json",
+        "sessions_dir": tmp_path / "sessions",
+        "backups_dir": tmp_path / "backups",
+        "media_dir": tmp_path / "media",
+    }.items()}
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "backups").mkdir()
+    monkeypatch.setattr(backup, "db_path", paths["db_path"])
+    monkeypatch.setattr(backup, "settings_path", paths["settings_path"])
+    monkeypatch.setattr(backup, "sessions_dir", paths["sessions_dir"])
+    monkeypatch.setattr(backup, "backups_dir", paths["backups_dir"])
+    monkeypatch.setattr(backup, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(backup, "ensure_dirs", lambda: None)
+
+
+def test_backup_roundtrip_and_password(monkeypatch, tmp_path, store):
+    _patch_backup_dirs(monkeypatch, tmp_path)
+    store._conn.close()
+    src = sqlite3.connect(str(tmp_path / "archive.db"))
+    s2 = sqlite3.connect(str(store.path))
+    s2.backup(src)
+    s2.close()
+    src.close()
+    (tmp_path / "sessions" / "account_1.session").write_bytes(b"fake-session")
+    (tmp_path / "settings.json").write_text(json.dumps({"api_id": 123,
+                                                        "theme": "dark"}), "utf-8")
+
+    zpath = tmp_path / "out" / "b.zip"
+    info = backup.export_backup(zpath, "password123", include_proxy=False)
+    assert info["sessions"] == 1
+    data = zpath.read_bytes()
+    assert b"fake-session" not in data  # Session 不以明文进入压缩包
+    manifest = backup.inspect_backup(zpath)
+    assert manifest["version"] == 1
+
+    result = backup.restore_backup(zpath, "password123")
+    assert result["sessions"] == 1
+    assert (tmp_path / "sessions" / "account_1.session").read_bytes() == b"fake-session"
+    with pytest.raises(backup.BackupError):
+        backup.restore_backup(zpath, "badpass")
+
+
+def test_corrupt_backup_rejected(monkeypatch, tmp_path):
+    _patch_backup_dirs(monkeypatch, tmp_path)
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(backup.BackupError):
+        backup.inspect_backup(bad)
+
+
+@pytest.mark.parametrize("a,b,expected", [
+    ("1.0.0", "1.0.1", True), ("v1.2.0", "1.2", False),
+    ("1.10.0", "1.9.0", False), ("1.0.0", "2.0.0-beta", True),
+])
+def test_version_compare(a, b, expected):
+    assert (updater.version_tuple(b) > updater.version_tuple(a)) is expected
+
+
+def test_secret_roundtrip():
+    token = "abcdef0123456789"
+    encoded = encode_secret(token)
+    assert token not in encoded
+    assert decode_secret(encoded) == token
+    assert decode_secret("") == ""

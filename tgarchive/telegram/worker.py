@@ -1,0 +1,357 @@
+"""单个 Telegram 账号的客户端封装：登录、同步、查看、手动发送。
+
+只做「读取与人工发送」：
+- 登录（验证码 / 二维码 / 两步验证）
+- 同步会话列表与历史消息，落到本地数据库
+- 实时接收新消息
+- 用户点击发送时发送一条文本
+- 下载某条消息的附件
+没有任何定时发送、群发、素材轮播逻辑。
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from telethon import TelegramClient, events
+from telethon.errors import SessionPasswordNeededError
+from telethon.tl import types
+
+from ..paths import media_dir, session_path
+
+log = logging.getLogger(__name__)
+
+
+def friendly_error(err: BaseException) -> str:
+    text = str(err) or err.__class__.__name__
+    mapping = (
+        ("FloodWait", "操作过于频繁，Telegram 要求等待"),
+        ("PhoneCodeInvalid", "验证码不正确"),
+        ("PhoneCodeExpired", "验证码已过期，请重新获取"),
+        ("PasswordHashInvalid", "两步验证密码不正确"),
+        ("PhoneNumberInvalid", "手机号格式不正确"),
+        ("PhoneNumberBanned", "该手机号已被 Telegram 限制"),
+        ("AuthKeyUnregistered", "登录状态已失效，需要重新登录"),
+        ("SessionRevoked", "该会话已被其他设备退出，需要重新登录"),
+        ("UserDeactivated", "账号已注销"),
+        ("ApiIdInvalid", "api_id / api_hash 不正确"),
+        ("ConnectionError", "网络连接失败，请检查网络或代理"),
+        ("Timeout", "连接超时，请稍后重试"),
+    )
+    for key, cn in mapping:
+        if key in err.__class__.__name__ or key in text:
+            return f"{cn}（{text}）"
+    return text
+
+
+def _fmt(value) -> str:
+    if isinstance(value, datetime):
+        return value.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    return str(value or "")
+
+
+def _peer_type(entity) -> str:
+    if isinstance(entity, types.User):
+        return "user"
+    if isinstance(entity, types.Channel):
+        return "channel"
+    if isinstance(entity, types.Chat):
+        return "group"
+    return "user"
+
+
+def _peer_title(entity) -> str:
+    title = getattr(entity, "title", None)
+    if title:
+        return str(title)
+    name = " ".join(x for x in (getattr(entity, "first_name", "") or "",
+                                getattr(entity, "last_name", "") or "") if x)
+    return name or getattr(entity, "username", "") or ""
+
+
+def _media_info(msg) -> tuple[str, str, int]:
+    """返回 (类型, 文件名, 大小)，只做展示与下载定位。"""
+    if not getattr(msg, "media", None):
+        return "", "", 0
+    name = ""
+    size = 0
+    file = getattr(msg, "file", None)
+    if file is not None:
+        name = getattr(file, "name", "") or ""
+        size = int(getattr(file, "size", 0) or 0)
+    if isinstance(msg.media, types.MessageMediaPhoto):
+        return "photo", name or "photo.jpg", size
+    if isinstance(msg.media, types.MessageMediaDocument):
+        doc = getattr(msg.media, "document", None)
+        mime = getattr(doc, "mime_type", "") or ""
+        if mime.startswith("video"):
+            return "video", name or "video.mp4", size
+        if mime.startswith("audio"):
+            return "audio", name or "audio", size
+        return "file", name or "file", size
+    return "other", name, size
+
+
+class AccountWorker:
+    def __init__(self, account: dict, api_id: int, api_hash: str,
+                 proxy: dict | None, notify: Callable[[str, dict], None],
+                 store=None):
+        self.account_id = int(account["id"])
+        self.phone = account["phone"]
+        self.api_id = int(api_id or 0)
+        self.api_hash = api_hash or ""
+        self.proxy = proxy
+        self.notify = notify
+        self.store = store
+        self.client: TelegramClient | None = None
+        self._code_hash = ""
+        self._qr = None
+        self._running = False
+        self._watch_task: asyncio.Task | None = None
+        self._reconnects = 0
+
+    # ---------------- 生命周期 ----------------
+    def _new_client(self) -> TelegramClient:
+        if self.client is None:
+            self.client = TelegramClient(
+                str(session_path(self.account_id)), self.api_id, self.api_hash,
+                proxy=self.proxy, flood_sleep_threshold=0,
+                device_model="Telegram Archive", system_version="Windows",
+                app_version="1.0.0", lang_code="zh")
+            self.client.add_event_handler(self._on_message, events.NewMessage())
+        return self.client
+
+    async def start(self):
+        """连接并注册实时消息；未登录时只连接，等待用户登录。"""
+        client = self._new_client()
+        await client.connect()
+        self._running = True
+        return await client.is_user_authorized()
+
+    async def stop(self):
+        self._running = False
+        if self._watch_task:
+            self._watch_task.cancel()
+            self._watch_task = None
+        if self.client:
+            try:
+                await self.client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def start_watchdog(self):
+        if self._watch_task is None or self._watch_task.done():
+            self._watch_task = asyncio.create_task(self._watch())
+
+    async def _watch(self):
+        while self._running:
+            await asyncio.sleep(20)
+            if not self._running:
+                break
+            client = self.client
+            if client is None:
+                continue
+            try:
+                if client.is_connected():
+                    continue
+                self.notify("account_state", {"account_id": self.account_id,
+                                              "state": "reconnecting",
+                                              "detail": "连接已断开，正在重连"})
+                await client.connect()
+                if await client.is_user_authorized():
+                    self._reconnects = 0
+                    self.notify("account_state", {"account_id": self.account_id,
+                                                  "state": "online"})
+                    asyncio.create_task(self.sync_dialogs())
+                else:
+                    self.notify("account_state", {"account_id": self.account_id,
+                                                  "state": "auth_required",
+                                                  "detail": "登录已失效，需要重新登录"})
+            except Exception as e:  # noqa: BLE001
+                self._reconnects += 1
+                self.notify("account_state", {
+                    "account_id": self.account_id, "state": "reconnecting",
+                    "detail": f"重连失败（第 {self._reconnects} 次）：{friendly_error(e)}",
+                    "error": friendly_error(e)})
+                await asyncio.sleep(min(60, 5 * self._reconnects))
+
+    # ---------------- 登录 ----------------
+    async def request_code(self):
+        client = self._new_client()
+        await client.connect()
+        sent = await client.send_code_request(self.phone)
+        self._code_hash = sent.phone_code_hash
+        return {"phone_code_hash": self._code_hash}
+
+    async def sign_in(self, code: str, password: str = ""):
+        client = self._new_client()
+        await client.connect()
+        if await client.is_user_authorized():
+            return await self._profile()
+        try:
+            await client.sign_in(self.phone, code, phone_code_hash=self._code_hash)
+        except SessionPasswordNeededError:
+            if not password:
+                return {"need_password": True}
+            await client.sign_in(password=password)
+        return await self._profile()
+
+    async def qr_start(self) -> str:
+        client = self._new_client()
+        await client.connect()
+        if await client.is_user_authorized():
+            return ""
+        self._qr = None
+        if hasattr(client, "qr_login"):
+            self._qr = await client.qr_login()
+            return self._qr.url
+        return ""
+
+    async def qr_wait(self, timeout: float = 120) -> dict:
+        if self._qr is None:
+            return {"expired": True}
+        try:
+            await self._qr.wait(timeout)
+        except SessionPasswordNeededError:
+            return {"need_password": True}
+        except asyncio.TimeoutError:
+            return {"expired": True}
+        except Exception as e:  # noqa: BLE001
+            return {"error": friendly_error(e)}
+        return {"ok": True, **await self._profile()}
+
+    async def qr_sign_in(self, password: str) -> dict:
+        client = self._new_client()
+        await client.sign_in(password=password)
+        return await self._profile()
+
+    async def _profile(self) -> dict:
+        client = self._new_client()
+        me = await client.get_me()
+        return {
+            "ok": True,
+            "user_id": getattr(me, "id", 0),
+            "username": getattr(me, "username", "") or "",
+            "first_name": " ".join(x for x in (
+                getattr(me, "first_name", "") or "",
+                getattr(me, "last_name", "") or "") if x).strip(),
+        }
+
+    # ---------------- 同步 ----------------
+    async def sync_dialogs(self, limit: int = 100) -> int:
+        client = self._new_client()
+        if not await client.is_user_authorized():
+            return 0
+        dialogs = await client.get_dialogs(limit=int(limit or 100))
+        for d in dialogs:
+            entity = d.entity
+            peer_id = int(d.id)
+            ptype = _peer_type(entity)
+            last = d.message
+            await self._save_dialog(peer_id, ptype, d.name, entity, d.unread_count, last)
+        return len(dialogs)
+
+    async def _save_dialog(self, peer_id: int, ptype: str, title: str, entity,
+                           unread: int, last):
+        if self.store is None:
+            return
+        self.store.upsert_chat(
+            self.account_id, peer_id, ptype, title,
+            getattr(entity, "username", "") or "", int(unread or 0),
+            _fmt(getattr(last, "date", "")),
+            (getattr(last, "message", "") or "")[:200],
+            getattr(getattr(last, "sender", None), "first_name", "") or "")
+        if last is not None:
+            payload = self._msg_payload(last, peer_id, ptype, title,
+                                        getattr(entity, "username", "") or "")
+            self.store.save_history(payload, int(unread or 0))
+
+    async def fetch_history(self, peer_id: int, limit: int = 60,
+                            before_msg_id: int | None = None) -> list[dict]:
+        client = self._new_client()
+        kwargs = {"limit": int(limit or 60)}
+        if before_msg_id:
+            kwargs["max_id"] = int(before_msg_id)
+        messages = await client.get_messages(peer_id, **kwargs)
+        out = []
+        for msg in messages:
+            if msg is None:
+                continue
+            payload = self._msg_payload(msg, peer_id, "", "")
+            if self.store is not None:
+                self.store.save_history(payload)
+            out.append(payload)
+        return out
+
+    async def send_text(self, peer_id: int, text: str) -> dict:
+        client = self._new_client()
+        if not await client.is_user_authorized():
+            raise RuntimeError("账号未登录，无法发送")
+        msg = await client.send_message(peer_id, text)
+        payload = self._msg_payload(msg, peer_id, "", "")
+        if self.store is not None:
+            info = self.store.ingest(payload)
+            payload.update(info)
+        return payload
+
+    async def mark_read(self, peer_id: int):
+        client = self._new_client()
+        await client.send_read_acknowledge(peer_id)
+
+    async def download(self, peer_id: int, msg_id: int) -> str:
+        client = self._new_client()
+        msg = await client.get_messages(peer_id, ids=int(msg_id))
+        if msg is None or not getattr(msg, "media", None):
+            raise RuntimeError("这条消息没有可下载的附件")
+        kind, name, _ = _media_info(msg)
+        safe = "".join(c for c in (name or f"{kind}_{msg_id}") if c.isalnum() or c in "._-") or "file"
+        target = media_dir() / f"{self.account_id}_{msg_id}_{safe}"
+        path = await client.download_media(msg, file=str(target))
+        return str(path)
+
+    # ---------------- 消息 ----------------
+    def _msg_payload(self, msg, peer_id: int, ptype: str, title: str,
+                     username: str = "") -> dict:
+        media_type, media_name, media_size = _media_info(msg)
+        sender = getattr(msg, "sender", None)
+        sender_name = ""
+        if sender is not None:
+            sender_name = (getattr(sender, "first_name", "") or
+                           getattr(sender, "title", "") or
+                           getattr(sender, "username", "") or "")
+        return {
+            "account_id": self.account_id,
+            "peer_id": int(peer_id),
+            "peer_type": ptype,
+            "title": title,
+            "username": username,
+            "msg_id": int(getattr(msg, "id", 0) or 0),
+            "sender_id": getattr(sender, "id", None),
+            "sender_name": sender_name,
+            "is_out": 1 if getattr(msg, "out", False) else 0,
+            "text": getattr(msg, "message", "") or "",
+            "media_type": media_type,
+            "media_name": media_name,
+            "media_size": media_size,
+            "msg_date": _fmt(getattr(msg, "date", "")),
+        }
+
+    async def _on_message(self, event):
+        try:
+            msg = event.message
+            peer_id = int(event.chat_id or event.peer_id)
+            chat = getattr(event, "chat", None)
+            ptype = _peer_type(chat) if chat is not None else "user"
+            title = _peer_title(chat) if chat is not None else ""
+            username = getattr(chat, "username", "") or ""
+            payload = self._msg_payload(msg, peer_id, ptype, title, username)
+            if self.store is not None:
+                payload.update(self.store.ingest(payload))
+            self.notify("new_message", payload)
+        except Exception as e:  # noqa: BLE001
+            log.exception("处理新消息失败")
+            self.notify("log", {"level": "error",
+                                "message": f"处理新消息失败：{friendly_error(e)}"})
