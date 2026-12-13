@@ -1,21 +1,21 @@
 {
-  "version": "1.0.5",
-  "tag_name": "v1.0.5",
-  "notes": "版本与更新移至关于页，并修复无 VPN 时更新下载失败和安装闪退的问题。",
-  "published_at": "2026-12-14T01:10:56+08:00",
-  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.5",
+  "version": "1.0.6",
+  "tag_name": "v1.0.6",
+  "notes": "改为只保存账号登录信息，不再保留聊天记录；账号包导入后无需验证码，修复深色下拉框并内置更新源。",
+  "published_at": "2026-12-14T01:41:59+08:00",
+  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.6",
   "assets": [
     {
-      "name": "TelegramArchive_EXE_v1.0.5.zip",
-      "size": 47503719,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.5/TelegramArchive_EXE_v1.0.5.zip",
-      "digest": "0d79cc0ec560123e517ee969218fe9868756b2317bb8e216691c9bb7f32eb4dc"
+      "name": "TelegramArchive_EXE_v1.0.6.zip",
+      "size": 47509387,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.6/TelegramArchive_EXE_v1.0.6.zip",
+      "digest": "748e35ef657f9509af994899c4d705f750dbea19d7f77f7c28d7ddcca62f4229"
     },
     {
-      "name": "TelegramArchive_Patch_v1.0.5.zip",
-      "size": 6063391,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.5/TelegramArchive_Patch_v1.0.5.zip",
-      "digest": "094f4c548123a2d2b62f87bbc810f32246d0ff3245c68835678103d042818c6b"
+      "name": "TelegramArchive_Patch_v1.0.6.zip",
+      "size": 6070599,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.6/TelegramArchive_Patch_v1.0.6.zip",
+      "digest": "90949a03671871902a1b26709ed99f6a6616254f0d3f1ae5ee7f53f0c9f18983"
     }
   ]
 }
