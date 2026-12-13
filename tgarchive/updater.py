@@ -123,6 +123,13 @@ def check_update(settings: dict) -> dict:
     owner, repo = _repo(settings)
     token = settings.get("update_token") or ""
     proxy = settings.get("update_proxy") or ""
+    # 默认公开仓库优先读 Pages 静态清单：国内不挂代理也能秒开，
+    # 不必先等 GitHub API 超时。
+    if (owner, repo) == (DEFAULT_REPO["owner"], DEFAULT_REPO["repo"]) and not token:
+        try:
+            return _check_manifest(settings)
+        except Exception:  # noqa: BLE001
+            pass
     try:
         raw = _req(f"{API}/repos/{owner}/{repo}/releases/latest", token, proxy)
         data = json.loads(raw.decode("utf-8"))
