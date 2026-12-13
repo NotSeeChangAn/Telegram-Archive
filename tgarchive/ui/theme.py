@@ -53,7 +53,8 @@ QPushButton[variant="primary"]:hover {{ opacity: 0.9; }}
 QPushButton[variant="danger"] {{ color: {p['DANGER']}; border-color: {p['DANGER']}; }}
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
     background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 7px;
-    padding: 5px 8px; selection-background-color: {p['PRIMARY']}; selection-color: #fff; }}
+    padding: 5px 8px; min-height: 22px;
+    selection-background-color: {p['PRIMARY']}; selection-color: #fff; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {p['PRIMARY']}; }}
 QComboBox QAbstractItemView {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']};
     selection-background-color: {p['PRIMARY_SOFT']}; color: {p['TEXT']}; }}
