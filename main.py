@@ -52,9 +52,10 @@ def setup_logging():
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)
-    stream = logging.StreamHandler()
-    stream.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-    root.addHandler(stream)
+    if sys.stderr is not None:
+        stream = logging.StreamHandler()
+        stream.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        root.addHandler(stream)
 
 
 def excepthook(exc_type, exc, tb):
@@ -82,6 +83,10 @@ def main() -> int:
 
     backend = Backend()
     window = MainWindow(backend)
+    try:
+        (data_dir() / "startup_ok").write_text("ok\n", "utf-8")
+    except OSError:
+        pass
     if "--selftest" in sys.argv:
         print(f"selftest OK pages={window.stack.count()} version={__version__} "
               f"data={data_dir()}")

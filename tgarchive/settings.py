@@ -26,6 +26,10 @@ DEFAULTS = {
     "sync_message_limit": 20,     # 每个会话首次同步保留的消息条数
     "backup_days": 7,
     "backup_keep": 5,
+    "update_owner": "NotSeeChangAn",
+    "update_repo": "Telegram-Archive",
+    "update_token": "",
+    "update_proxy": "",
 }
 
 
@@ -87,6 +91,9 @@ def load_settings(path: Path | None = None) -> dict:
             cfg["proxy_password"] = (decode_secret(raw["proxy_password_enc"])
                                      if raw.get("proxy_password_enc")
                                      else str(raw.get("proxy_password", "")))
+            cfg["update_token"] = (decode_secret(raw["update_token_enc"])
+                                   if raw.get("update_token_enc")
+                                   else str(raw.get("update_token", "")))
         except Exception:  # noqa: BLE001
             pass
     return cfg
@@ -95,9 +102,10 @@ def load_settings(path: Path | None = None) -> dict:
 def save_settings(cfg: dict, path: Path | None = None) -> None:
     p = Path(path) if path else settings_path()
     raw = {k: cfg.get(k, DEFAULTS[k]) for k in DEFAULTS
-           if k not in ("api_hash", "proxy_password")}
+           if k not in ("api_hash", "proxy_password", "update_token")}
     raw["api_hash_enc"] = encode_secret(cfg.get("api_hash", ""))
     raw["proxy_password_enc"] = encode_secret(cfg.get("proxy_password", ""))
+    raw["update_token_enc"] = encode_secret(cfg.get("update_token", ""))
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2), "utf-8")
     tmp.replace(p)

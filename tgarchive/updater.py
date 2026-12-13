@@ -216,8 +216,9 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
         backup = data_dir() / "backups" / f"program_{datetime.now():%Y%m%d_%H%M%S}"
         backup.mkdir(parents=True, exist_ok=True)
         log(f"备份当前程序到 {backup}")
+        preserve = ("data", "backups", "data_dir.txt")
         for item in app_dir().iterdir():
-            if item.name in ("data", "backups"):
+            if item.name in preserve:
                 continue
             target = backup / item.name
             if item.is_dir():
@@ -226,7 +227,7 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
                 shutil.copy2(item, target)
         # 替换：先移走再复制，避开运行中的锁定文件
         for item in list(app_dir().iterdir()):
-            if item.name in ("data", "backups"):
+            if item.name in preserve:
                 continue
             if item.is_dir():
                 shutil.rmtree(item, ignore_errors=True)
@@ -242,9 +243,27 @@ def apply_update(zip_path: str, pid: int, expected_sha: str = "") -> int:
             else:
                 shutil.copy2(item, target)
         log("文件替换完成，启动新版本")
-        subprocess.Popen([str(app_dir() / exe.name)], cwd=str(app_dir()),
-                         creationflags=0x00000008)
-        return 0
+        marker = data_dir() / "startup_ok"
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError:
+            pass
+        proc = subprocess.Popen([str(app_dir() / exe.name)], cwd=str(app_dir()),
+                                creationflags=0x00000008)
+        for _ in range(24):
+            if marker.exists():
+                log("新版本已正常启动")
+                return 0
+            if proc.poll() is not None:
+                log("新版本启动进程已退出")
+                break
+            time.sleep(0.5)
+        log("新版本未在 12 秒内写入启动标记，执行回滚")
+        try:
+            proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+        raise RuntimeError("新版本启动验证失败")
     except Exception as e:  # noqa: BLE001
         log(f"更新失败，尝试回滚：{e}")
         try:
@@ -269,9 +288,16 @@ def _alive(pid: int) -> bool:
     if pid <= 0:
         return False
     try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
+        import ctypes
+        from ctypes import wintypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            return False
+        code = wintypes.DWORD()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    except Exception:  # noqa: BLE001
         return False
 
 

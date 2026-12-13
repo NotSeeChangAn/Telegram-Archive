@@ -138,6 +138,21 @@ class SettingsPage(QWidget):
         self.lbl_update.setWordWrap(True)
         self.lbl_update.setStyleSheet(theme.MUTED_QSS)
         ul.addWidget(self.lbl_update)
+        uform = QFormLayout()
+        self.up_owner = QLineEdit()
+        self.up_owner.setPlaceholderText("GitHub 用户名 / 组织")
+        self.up_repo = QLineEdit()
+        self.up_repo.setPlaceholderText("仓库名")
+        self.up_token = QLineEdit()
+        self.up_token.setEchoMode(QLineEdit.Password)
+        self.up_token.setPlaceholderText("私有仓库只读令牌（可留空）")
+        self.up_proxy = QLineEdit()
+        self.up_proxy.setPlaceholderText("更新代理，例如 http://127.0.0.1:10808（可留空）")
+        uform.addRow("Owner", self.up_owner)
+        uform.addRow("Repository", self.up_repo)
+        uform.addRow("令牌", self.up_token)
+        uform.addRow("代理", self.up_proxy)
+        ul.addLayout(uform)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -164,16 +179,15 @@ class SettingsPage(QWidget):
         s = self.backend.settings
         self.api_id.setText(str(s.get("api_id") or ""))
         self.api_hash.setText(s.get("api_hash") or "")
-        proxy = s.get("proxy") or {}
-        idx = self.proxy_type.findData(proxy.get("type") or "")
-        self.proxy_type.setCurrentIndex(max(0, idx))
-        self.proxy_host.setText(proxy.get("host") or "127.0.0.1")
+        self.proxy_type.setCurrentIndex(max(0, self.proxy_type.findData(
+            s.get("proxy_type") if s.get("proxy_enabled") else "")))
+        self.proxy_host.setText(s.get("proxy_host") or "127.0.0.1")
         try:
-            self.proxy_port.setValue(int(proxy.get("port") or 10808))
-        except ValueError:
+            self.proxy_port.setValue(int(s.get("proxy_port") or 10808))
+        except (TypeError, ValueError):
             pass
-        self.proxy_user.setText(proxy.get("username") or "")
-        self.proxy_pass.setText(proxy.get("password") or "")
+        self.proxy_user.setText(s.get("proxy_username") or "")
+        self.proxy_pass.setText(s.get("proxy_password") or "")
         self.theme_box.setCurrentIndex(max(0, self.theme_box.findData(
             (s.get("theme") or "light").lower())))
         self.close_tray.setChecked(bool(s.get("close_to_tray", True)))
@@ -182,6 +196,10 @@ class SettingsPage(QWidget):
         self.autostart_box.setChecked(is_enabled())
         self.sync_dialogs.setValue(int(s.get("sync_dialog_limit", 100)))
         self.backup_days.setValue(int(s.get("backup_days", 7)))
+        self.up_owner.setText(s.get("update_owner") or "NotSeeChangAn")
+        self.up_repo.setText(s.get("update_repo") or "Telegram-Archive")
+        self.up_token.setText(s.get("update_token") or "")
+        self.up_proxy.setText(s.get("update_proxy") or "")
 
     def save(self):
         api_id_text = self.api_id.text().strip()
@@ -193,22 +211,25 @@ class SettingsPage(QWidget):
             QMessageBox.warning(self, "格式错误", "api_hash 通常是 32 位字符。")
             return
         proxy_type = self.proxy_type.currentData()
-        proxy = {}
-        if proxy_type:
-            proxy = {"type": proxy_type, "host": self.proxy_host.text().strip() or "127.0.0.1",
-                     "port": int(self.proxy_port.value()),
-                     "username": self.proxy_user.text().strip(),
-                     "password": self.proxy_pass.text().strip()}
         cfg = {
             "api_id": int(api_id_text or 0),
             "api_hash": api_hash,
-            "proxy": proxy,
+            "proxy_enabled": bool(proxy_type),
+            "proxy_type": proxy_type or "socks5",
+            "proxy_host": self.proxy_host.text().strip() or "127.0.0.1",
+            "proxy_port": int(self.proxy_port.value()),
+            "proxy_username": self.proxy_user.text().strip(),
+            "proxy_password": self.proxy_pass.text().strip(),
             "theme": self.theme_box.currentData(),
             "close_to_tray": self.close_tray.isChecked(),
             "start_minimized": self.start_min.isChecked(),
             "auto_restore": self.auto_restore.isChecked(),
             "sync_dialog_limit": int(self.sync_dialogs.value()),
             "backup_days": int(self.backup_days.value()),
+            "update_owner": self.up_owner.text().strip() or "NotSeeChangAn",
+            "update_repo": self.up_repo.text().strip() or "Telegram-Archive",
+            "update_token": self.up_token.text().strip(),
+            "update_proxy": self.up_proxy.text().strip(),
         }
         self.backend.save_settings(cfg)
         self.backend.apply_network_settings()

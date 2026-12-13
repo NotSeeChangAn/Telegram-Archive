@@ -93,8 +93,11 @@ def export_backup(dest: str | Path, password: str, include_proxy: bool = False) 
         except Exception:  # noqa: BLE001
             cfg = {}
         public = {k: cfg[k] for k in PUBLIC_SETTINGS_KEYS if k in cfg}
-    if include_proxy and cfg.get("proxy"):
-        public["proxy"] = cfg["proxy"]
+    if include_proxy:
+        for k in ("proxy_enabled", "proxy_type", "proxy_host", "proxy_port",
+                  "proxy_username", "proxy_password"):
+            if k in cfg:
+                public[k] = cfg[k]
     files.append(("settings.json", json.dumps(public, ensure_ascii=False,
                                              indent=2).encode("utf-8")))
 
@@ -210,9 +213,7 @@ def _install(staging: Path) -> dict:
                 current = {}
         merged = dict(current)
         for k, v in incoming.items():
-            if k == "proxy":
-                merged[k] = v
-            elif k not in ("api_id",):
+            if k not in ("api_id", "api_hash", "api_hash_enc"):
                 merged[k] = v
         from .settings import save_settings
         save_settings(merged)

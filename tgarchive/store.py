@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS accounts(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     phone TEXT NOT NULL UNIQUE,
     label TEXT NOT NULL DEFAULT '',
+    group_name TEXT NOT NULL DEFAULT '',
     session_file TEXT NOT NULL DEFAULT '',
     username TEXT NOT NULL DEFAULT '',
     first_name TEXT NOT NULL DEFAULT '',
@@ -96,6 +97,14 @@ class Store:
         self._conn.execute("PRAGMA foreign_keys=OFF")
         self._conn.executescript(SCHEMA)
         self._conn.commit()
+        self._migrate()
+
+    def _migrate(self):
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(accounts)")}
+        if "group_name" not in cols:
+            self._conn.execute(
+                "ALTER TABLE accounts ADD COLUMN group_name TEXT NOT NULL DEFAULT ''")
+            self._conn.commit()
 
     # ---------------- 基础 ----------------
     def close(self):
@@ -113,14 +122,15 @@ class Store:
             return cur
 
     # ---------------- 账号 ----------------
-    def add_account(self, phone: str, label: str = "") -> int:
-        cur = self._x("INSERT INTO accounts(phone,label) VALUES(?,?)", (phone, label))
+    def add_account(self, phone: str, label: str = "", group_name: str = "") -> int:
+        cur = self._x("INSERT INTO accounts(phone,label,group_name) VALUES(?,?,?)",
+                      (phone, label, group_name))
         return int(cur.lastrowid)
 
     def update_account(self, account_id: int, **fields):
         allowed = {"label", "session_file", "username", "first_name", "auth_state",
                    "status", "last_error", "last_connect_at", "last_disconnect_at",
-                   "phone"}
+                   "phone", "group_name"}
         data = {k: v for k, v in fields.items() if k in allowed}
         if not data:
             return

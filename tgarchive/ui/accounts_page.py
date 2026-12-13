@@ -8,8 +8,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
-    QTableWidgetItem, QVBoxLayout, QWidget,
+    QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..paths import session_path
@@ -29,8 +29,11 @@ class AddAccountDialog(QDialog):
         self.phone.setPlaceholderText("+8613800000000（含国家区号）")
         self.label = QLineEdit()
         self.label.setPlaceholderText("可选，例如：工作号")
+        self.group = QLineEdit()
+        self.group.setPlaceholderText("可选，例如：工作 / 生活")
         form.addRow("手机号", self.phone)
         form.addRow("备注", self.label)
+        form.addRow("分组", self.group)
         lay.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("添加")
@@ -277,16 +280,17 @@ class AccountsPage(QWidget):
         self.btn_stop = QPushButton("断开选中")
         self.btn_del = QPushButton("删除账号")
         self.btn_del.setProperty("variant", "danger")
+        self.btn_group = QPushButton("修改分组")
         self.btn_refresh = QPushButton("刷新")
         for b in (self.btn_add, self.btn_code, self.btn_qr, self.btn_start,
-                  self.btn_stop, self.btn_del, self.btn_refresh):
+                  self.btn_stop, self.btn_del, self.btn_group, self.btn_refresh):
             bar.addWidget(b)
         bar.addStretch(1)
         root.addLayout(bar)
 
-        self.table = QTableWidget(0, 10)
+        self.table = QTableWidget(0, 11)
         self.table.setHorizontalHeaderLabels([
-            "备注", "手机号", "用户名", "登录状态", "连接状态",
+            "备注", "分组", "手机号", "用户名", "登录状态", "连接状态",
             "最近连接", "最近断开", "未读", "最近消息", "异常原因"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -297,8 +301,8 @@ class AccountsPage(QWidget):
         self.table.setShowGrid(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
-        for col, width in ((0, 110), (1, 130), (2, 120), (3, 90), (4, 90),
-                           (5, 110), (6, 110), (7, 46), (8, 180)):
+        for col, width in ((0, 100), (1, 90), (2, 130), (3, 120), (4, 90),
+                           (5, 90), (6, 110), (7, 110), (8, 46), (9, 180)):
             self.table.setColumnWidth(col, width)
         root.addWidget(self.table, 1)
 
@@ -312,6 +316,7 @@ class AccountsPage(QWidget):
         self.btn_start.clicked.connect(self.start_account)
         self.btn_stop.clicked.connect(self.stop_account)
         self.btn_del.clicked.connect(self.delete_account)
+        self.btn_group.clicked.connect(self.change_group)
         self.btn_refresh.clicked.connect(self.refresh)
         self.table.doubleClicked.connect(self.start_account)
         self.refresh()
@@ -327,7 +332,7 @@ class AccountsPage(QWidget):
             if latest:
                 latest_text = f"{(latest['sender_name'] or '')}：{(latest['text'] or '')[:40]}"
             values = [
-                a["label"] or "—", mask_phone(a["phone"]),
+                a["label"] or "—", a["group_name"] or "—", mask_phone(a["phone"]),
                 a["username"] or a["first_name"] or "—",
                 AUTH_TEXT.get(a["auth_state"], a["auth_state"]),
                 STATUS_TEXT.get(a["status"], a["status"]),
@@ -337,7 +342,7 @@ class AccountsPage(QWidget):
             ]
             for c, text in enumerate(values):
                 item = QTableWidgetItem(str(text))
-                if c == 4:
+                if c == 5:
                     if a["status"] == "online":
                         item.setForeground(theme.color("SUCCESS"))
                     elif a["status"] in ("offline", "auth_required", "stopped"):
@@ -365,7 +370,8 @@ class AccountsPage(QWidget):
         if self.backend.store.find_account_by_phone(phone):
             QMessageBox.warning(self, "提示", "这个手机号已经添加过了。")
             return
-        aid = self.backend.store.add_account(phone, dlg.label.text().strip())
+        aid = self.backend.store.add_account(phone, dlg.label.text().strip(),
+                                            dlg.group.text().strip())
         self.backend.store.update_account(
             aid, session_file=str(session_path(aid)) + ".session")
         self.refresh()
@@ -420,6 +426,20 @@ class AccountsPage(QWidget):
             return
         for a in accounts:
             self.backend.manager.stop_account(a["id"])
+        self.refresh()
+
+    def change_group(self):
+        accounts = self._selected()
+        if not accounts:
+            return
+        current = accounts[0].get("group_name") or ""
+        text, ok = QInputDialog.getText(self, "修改分组",
+                                        f"为选中的 {len(accounts)} 个账号设置分组：",
+                                        text=current)
+        if not ok:
+            return
+        for a in accounts:
+            self.backend.store.update_account(a["id"], group_name=text.strip())
         self.refresh()
 
     def delete_account(self):
