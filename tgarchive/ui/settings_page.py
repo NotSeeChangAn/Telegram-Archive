@@ -108,7 +108,7 @@ class SettingsPage(QWidget):
         self.theme_box = QComboBox()
         self.theme_box.addItem("浅色", "light")
         self.theme_box.addItem("深色", "dark")
-        self.close_tray = QCheckBox("关闭窗口后留在托盘，后台继续收消息")
+        self.close_tray = QCheckBox("关闭窗口后留在托盘，账号保持在线便于手动收发")
         self.autostart_box = QCheckBox("开机自动启动（登录后静默运行）")
         self.start_min = QCheckBox("启动时最小化到托盘")
         self.auto_restore = QCheckBox("启动后自动恢复已登录账号的连接")

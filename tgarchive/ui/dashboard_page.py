@@ -1,4 +1,4 @@
-"""仪表盘：账号概览、本地存档统计与最近消息。"""
+"""仪表盘：账号概览、本次消息缓存与最近消息。"""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
@@ -56,7 +56,7 @@ class DashboardPage(QWidget):
         self.card_accounts = StatCard("账号总数")
         self.card_online = StatCard("当前在线")
         self.card_unread = StatCard("未读消息")
-        self.card_archive = StatCard("本地存档")
+        self.card_archive = StatCard("本次消息缓存")
         for i, c in enumerate((self.card_accounts, self.card_online,
                                self.card_unread, self.card_archive)):
             grid.addWidget(c, 0, i)
@@ -89,7 +89,8 @@ class DashboardPage(QWidget):
         row.addWidget(right, 1)
         root.addLayout(row, 1)
 
-        note = QLabel("本工具只做本地存档与人工查看：不会自动发送、群发或执行任何定时投放。")
+        note = QLabel("本工具只保存账号登录信息：消息仅本次运行内查看，退出即清空；"
+                      "不会自动发送、群发或执行任何定时投放。")
         note.setStyleSheet(theme.MUTED_QSS)
         root.addWidget(note)
 

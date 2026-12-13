@@ -1,4 +1,4 @@
-"""数据管理：加密导出、导入恢复、跨电脑迁移与本地快照。"""
+"""账号数据：导出/导入账号包，跨电脑迁移，仅含登录信息。"""
 from __future__ import annotations
 
 import os
@@ -56,24 +56,24 @@ class BackupPage(QWidget):
         root.setSpacing(14)
 
         head = QHBoxLayout()
-        title = QLabel("数据管理")
+        title = QLabel("账号数据")
         title.setStyleSheet(theme.TITLE_QSS)
         head.addWidget(title)
         head.addStretch(1)
-        self.hint = QLabel(f"数据目录：{data_dir()}")
+        self.hint = QLabel(f"账号数据目录：{data_dir()}")
         self.hint.setStyleSheet(theme.MUTED_QSS)
         head.addWidget(self.hint)
         root.addLayout(head)
 
         # 导出
-        exp, el = _card("导出加密备份",
-                        "包含全部账号 Session、数据库、备注、分组与配置。"
-                        "Session 使用 AES-256-GCM 加密，密钥由备份密码经 Argon2id 派生；"
-                        "把 ZIP 拷到新电脑即可迁移。")
+        exp, el = _card("导出账号包",
+                        "只包含账号登录信息：手机号、备注、分组、Session 与连接用的 API 凭据。"
+                        "不包含聊天记录、联系人或附件。把 ZIP 拷到新电脑导入后即可直接连接，"
+                        "不需要重新输入验证码。")
         row1 = QHBoxLayout()
         self.pwd_export = QLineEdit()
         self.pwd_export.setEchoMode(QLineEdit.Password)
-        self.pwd_export.setPlaceholderText("设置备份密码（至少 6 位，导入时要用）")
+        self.pwd_export.setPlaceholderText("设置账号包密码（至少 6 位，导入时要用）")
         self.chk_proxy = QCheckBox("包含代理配置")
         row1.addWidget(self.pwd_export, 1)
         row1.addWidget(self.chk_proxy)
@@ -87,32 +87,32 @@ class BackupPage(QWidget):
         root.addWidget(exp)
 
         # 导入
-        imp, il = _card("从备份恢复 / 迁移到本机",
-                        "导入前会先自动备份当前数据，并要求确认覆盖；"
-                        "导入完成后程序会自动重启并重新检查账号连接状态。")
+        imp, il = _card("导入账号包 / 迁移到本机",
+                        "导入账号登录信息后即可连接 Telegram，不需要验证码；"
+                        "同一手机号会更新现有账号，不会导入聊天记录。导入前会先保存当前账号包。")
         row3 = QHBoxLayout()
-        self.lbl_import = QLabel("尚未选择备份文件")
+        self.lbl_import = QLabel("尚未选择账号包")
         self.lbl_import.setStyleSheet(theme.MUTED_QSS)
-        self.btn_pick = QPushButton("选择备份 ZIP")
+        self.btn_pick = QPushButton("选择账号包 ZIP")
         row3.addWidget(self.btn_pick)
         row3.addWidget(self.lbl_import, 1)
         il.addLayout(row3)
         row4 = QHBoxLayout()
         self.pwd_import = QLineEdit()
         self.pwd_import.setEchoMode(QLineEdit.Password)
-        self.pwd_import.setPlaceholderText("输入导出时设置的备份密码")
-        self.btn_import = QPushButton("校验并恢复")
+        self.pwd_import.setPlaceholderText("输入导出时设置的账号包密码")
+        self.btn_import = QPushButton("校验并导入")
         row4.addWidget(self.pwd_import, 1)
         row4.addWidget(self.btn_import)
         il.addLayout(row4)
         root.addWidget(imp)
 
         # 本地快照
-        local, ll = _card("本机快照", "自动备份按“设置”中的天数生成；"
+        local, ll = _card("本机账号包快照", "自动快照按“设置”中的天数生成；"
                                     "导入前也会留存一份 pre_restore 快照。")
         row5 = QHBoxLayout()
-        self.btn_make = QPushButton("立即备份本机")
-        self.btn_restore_local = QPushButton("恢复选中快照")
+        self.btn_make = QPushButton("立即备份本机账号")
+        self.btn_restore_local = QPushButton("导入选中快照")
         self.btn_refresh = QPushButton("刷新列表")
         row5.addWidget(self.btn_make)
         row5.addWidget(self.btn_restore_local)
@@ -146,13 +146,13 @@ class BackupPage(QWidget):
             QMessageBox.warning(self, "密码太短", "备份密码至少 6 位。")
             return
         backups_dir().mkdir(parents=True, exist_ok=True)
-        default = str(backups_dir() / "TelegramArchive_备份.zip")
-        path, _ = QFileDialog.getSaveFileName(self, "导出加密备份", default,
-                                             "ZIP 备份 (*.zip)")
+        default = str(backups_dir() / "TelegramArchive_账号包.zip")
+        path, _ = QFileDialog.getSaveFileName(self, "导出账号包", default,
+                                             "ZIP 账号包 (*.zip)")
         if not path:
             return
         self.btn_export.setEnabled(False)
-        self.hint.setText("正在生成加密备份…")
+        self.hint.setText("正在生成账号包…")
         include_proxy = self.chk_proxy.isChecked()
         self.backend.run_bg(
             lambda: backup.export_backup(path, password, include_proxy),
@@ -164,32 +164,37 @@ class BackupPage(QWidget):
             QMessageBox.warning(self, "导出失败", str(error))
             self.hint.setText(f"导出失败：{error}")
             return
-        self.hint.setText(f"已导出 {result['files']} 个条目，"
+        self.hint.setText(f"已导出 {result['accounts']} 个账号，"
                           f"{human_size(result['size'])}")
         QMessageBox.information(self, "导出完成",
-                                f"备份已保存：\n{result['path']}\n\n"
-                                f"账号 Session：{result['sessions']} 个\n"
+                                f"账号包已保存：\n{result['path']}\n\n"
+                                f"账号：{result['accounts']} 个\n"
+                                f"Session：{result['sessions']} 个\n"
                                 f"大小：{human_size(result['size'])}\n\n"
-                                "请记住备份密码；没有密码无法恢复。")
+                                "只包含登录信息，不含聊天记录；请记住账号包密码。")
 
     # ---------------- 导入 ----------------
     def pick_backup(self):
-        path, _ = QFileDialog.getOpenFileName(self, "选择备份文件", str(backups_dir()),
-                                             "ZIP 备份 (*.zip)")
+        path, _ = QFileDialog.getOpenFileName(self, "选择账号包", str(backups_dir()),
+                                             "ZIP 账号包 (*.zip)")
         if not path:
             return
         try:
             info = backup.inspect_backup(path)
         except backup.BackupError as e:
-            QMessageBox.warning(self, "备份不可用", str(e))
+            QMessageBox.warning(self, "账号包不可用", str(e))
             return
         self.backup_path = path
-        self.lbl_import.setText(f"{Path(path).name} · 生成于 {info['created_at']} · "
-                                f"{info['count']} 个条目 · {human_size(info['file_size'])}")
+        kind = "账号包" if info.get("kind") == "accounts" else "旧版备份（仅导入账号）"
+        detail = (f"{info.get('account_count') or info.get('count')} 个账号 · "
+                  f"{info.get('session_count') or 0} 个 Session · ")
+        self.lbl_import.setText(f"{Path(path).name} · {kind} · 生成于 {info['created_at']} · "
+                                f"{detail}{human_size(info['file_size'])}")
         QMessageBox.information(
-            self, "备份校验通过",
-            f"备份时间：{info['created_at']}\n条目数：{info['count']}\n\n"
-            "恢复会覆盖本机现有账号与消息；程序会先自动备份当前数据。")
+            self, "账号包校验通过",
+            f"账号包时间：{info['created_at']}\n"
+            f"账号数：{info.get('account_count') or '未知'}\n\n"
+            "导入只会写入账号登录信息，不会导入聊天记录；同一手机号会更新现有账号。")
 
     def do_import(self):
         path = getattr(self, "backup_path", "")
@@ -201,9 +206,9 @@ class BackupPage(QWidget):
             QMessageBox.warning(self, "提示", "请输入备份密码。")
             return
         if QMessageBox.question(
-                self, "确认恢复",
-                "恢复会替换本机数据库与账号 Session。\n"
-                "当前数据会先自动备份到 backups 目录。\n\n确定继续？") != QMessageBox.Yes:
+                self, "确认导入",
+                "导入会更新/新增账号 Session 和登录信息；不会导入聊天记录，"
+                "也不会删除包外的账号。\n当前账号信息会先保存一份快照。\n\n确定继续？") != QMessageBox.Yes:
             return
         self._begin_restore(path, password)
 
@@ -240,8 +245,9 @@ class BackupPage(QWidget):
                 QMessageBox.information(self, "提示", "请输入该备份的密码。")
                 return
         if QMessageBox.question(
-                self, "恢复本机快照",
-                f"用「{name}」替换当前数据？\n当前数据会先自动备份。") != QMessageBox.Yes:
+                self, "导入本机快照",
+                f"用「{name}」中的账号登录信息更新当前账号？\n"
+                "不会导入聊天记录，当前账号信息会先保存快照。") != QMessageBox.Yes:
             return
         self._begin_restore(path, password)
 
@@ -249,16 +255,18 @@ class BackupPage(QWidget):
         self.btn_import.setEnabled(True)
         if error is not None:
             msg = str(error)
-            self.hint.setText(f"恢复失败：{msg}")
+            self.hint.setText(f"导入失败：{msg}")
             QMessageBox.warning(
-                self, "恢复失败",
-                f"{msg}\n\n本机数据未被替换（或已保留 .db.bak），可重新启动后重试。")
+                self, "导入失败",
+                f"{msg}\n\n本机账号与 Session 未被替换，可重新启动后重试。")
             return
         QMessageBox.information(
-            self, "恢复完成",
-            f"已恢复 {result['sessions']} 个账号 Session。\n"
-            f"恢复前快照：{result.get('pre_backup') or '（未生成）'}\n\n"
-            "程序将自动重启并检查账号连接状态。")
+            self, "导入完成",
+            f"已导入 {result['accounts']} 个账号登录信息（新增 {result['added']} 个，"
+            f"更新 {result['updated']} 个）。\n"
+            f"可用 Session：{result['sessions']} 个\n"
+            f"导入前快照：{result.get('pre_backup') or '（未生成）'}\n\n"
+            "程序将自动重启并连接这些账号；不需要再次输入验证码。")
         self.restart_app()
 
     def restart_app(self):
@@ -274,13 +282,11 @@ class BackupPage(QWidget):
     # ---------------- 本地快照 ----------------
     def make_local(self):
         try:
-            path = backup.auto_backup({"backup_days": 0})
-            if not path:
-                from ..backup import export_backup
-                from datetime import datetime
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                path = export_backup(backups_dir() / f"manual_{stamp}.zip",
-                                     "local-manual", False)["path"]
+            from datetime import datetime
+            from ..backup import export_backup
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            path = export_backup(backups_dir() / f"manual_{stamp}.zip",
+                                 "local-manual", False)["path"]
             self.hint.setText(f"本机备份完成：{path}")
             self.reload_local()
         except Exception as e:  # noqa: BLE001

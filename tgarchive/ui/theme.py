@@ -1,8 +1,34 @@
 """浅色 / 深色主题与全局样式。"""
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import (QApplication, QComboBox, QStyle,
+                               QStyledItemDelegate, QWidget)
+
+
+class _ComboDelegate(QStyledItemDelegate):
+    """下拉项自绘，避免系统主题在深色模式下把文字画成黑字。"""
+
+    def __init__(self, parent, colors: dict):
+        super().__init__(parent)
+        self.colors = colors
+
+    def paint(self, painter, option, index):
+        selected = bool(option.state & QStyle.State_Selected)
+        painter.save()
+        painter.fillRect(option.rect,
+                         QColor(self.colors["PRIMARY_SOFT"] if selected
+                                else self.colors["SURFACE"]))
+        painter.setPen(QColor(self.colors["TEXT"]))
+        text = str(index.data(Qt.DisplayRole) or "")
+        painter.drawText(option.rect.adjusted(10, 0, -8, 0),
+                         Qt.AlignVCenter | Qt.AlignLeft, text)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        s = super().sizeHint(option, index)
+        return QSize(s.width() + 20, max(28, s.height()))
 
 LIGHT = {
     "BG": "#f5f7fb", "SURFACE": "#ffffff", "BORDER": "#e4e8f0",
@@ -49,15 +75,24 @@ QPushButton:pressed {{ background: {p['PRIMARY_SOFT']}; }}
 QPushButton:disabled {{ color: {p['MUTED']}; background: {p['HOVER']}; }}
 QPushButton[variant="primary"] {{ background: {p['PRIMARY']}; border-color: {p['PRIMARY']};
     color: #ffffff; font-weight: 600; }}
-QPushButton[variant="primary"]:hover {{ opacity: 0.9; }}
+QPushButton[variant="primary"]:hover {{ background: {p['PRIMARY']}; }}
+QPushButton[variant="primary"]:disabled {{ background: {p['HOVER']}; color: {p['MUTED']};
+    border-color: {p['BORDER']}; }}
 QPushButton[variant="danger"] {{ color: {p['DANGER']}; border-color: {p['DANGER']}; }}
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
     background: {p['SURFACE']}; border: 1px solid {p['BORDER']}; border-radius: 7px;
     padding: 5px 8px; min-height: 22px;
     selection-background-color: {p['PRIMARY']}; selection-color: #fff; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {p['PRIMARY']}; }}
-QComboBox QAbstractItemView {{ background: {p['SURFACE']}; border: 1px solid {p['BORDER']};
-    selection-background-color: {p['PRIMARY_SOFT']}; color: {p['TEXT']}; }}
+QComboBox QAbstractItemView {{ background-color: {p['SURFACE']}; color: {p['TEXT']};
+    border: 1px solid {p['BORDER']}; outline: 0;
+    selection-background-color: {p['PRIMARY_SOFT']}; selection-color: {p['TEXT']}; }}
+QComboBox QAbstractItemView::item {{ background-color: {p['SURFACE']}; color: {p['TEXT']};
+    padding: 6px 8px; min-height: 22px; }}
+QComboBox QAbstractItemView::item:selected {{ background-color: {p['PRIMARY_SOFT']};
+    color: {p['TEXT']}; }}
+QListView {{ background: {p['SURFACE']}; color: {p['TEXT']};
+    border: 1px solid {p['BORDER']}; outline: 0; }}
 QTableWidget {{ background: {p['SURFACE']}; alternate-background-color: {p['ALT']};
     border: 1px solid {p['BORDER']}; border-radius: 10px; gridline-color: transparent;
     selection-background-color: {p['PRIMARY_SOFT']}; selection-color: {p['TEXT']}; }}
@@ -104,9 +139,37 @@ def apply_font():
     app.setFont(f)
 
 
+def _style_combo_views(widget: QWidget):
+    """下拉弹层是独立窗口，必须直接给它设置样式，否则深色下会黑底黑字。"""
+    p = P
+    qss = (f"QListView {{ background-color:{p['SURFACE']}; color:{p['TEXT']};"
+           f" border:1px solid {p['BORDER']}; outline:0; }}"
+           f" QListView::item {{ background-color:{p['SURFACE']}; color:{p['TEXT']};"
+           f" padding:6px 10px; min-height:20px; }}"
+           f" QListView::item:selected {{ background-color:{p['PRIMARY_SOFT']};"
+           f" color:{p['TEXT']}; }}")
+    for combo in widget.findChildren(QComboBox):
+        try:
+            combo.view().setStyleSheet(qss)
+            combo.view().window().setStyleSheet(qss)
+            pal = combo.view().palette()
+            pal.setColor(QPalette.Base, QColor(p['SURFACE']))
+            pal.setColor(QPalette.Text, QColor(p['TEXT']))
+            pal.setColor(QPalette.WindowText, QColor(p['TEXT']))
+            pal.setColor(QPalette.ButtonText, QColor(p['TEXT']))
+            pal.setColor(QPalette.Highlight, QColor(p['PRIMARY_SOFT']))
+            pal.setColor(QPalette.HighlightedText, QColor(p['TEXT']))
+            combo.view().setPalette(pal)
+            combo.view().window().setPalette(pal)
+            combo.view().setItemDelegate(_ComboDelegate(combo.view(), p))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def apply(widget: QWidget):
     apply_font()
     widget.setStyleSheet(QSS)
+    _style_combo_views(widget)
 
 
 def color(key: str) -> QColor:

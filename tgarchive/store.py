@@ -1,9 +1,7 @@
-"""本地存档数据库：账号、会话、消息、连接事件、日志。
+"""本地数据库：账号登录信息、连接事件与日志。
 
-设计目标只有两件事：
-1. 把每个账号能看到的会话与消息原样保存到本机，离线也能翻看；
-2. 记录账号的连接/登录状态变化，便于排查掉线。
-不包含任何群发、定时发送、素材池等自动化写入路径。
+消息与会话只在本次运行的内存里显示，退出程序即丢弃，不写入数据库；
+导出/导入的账号包也只包含登录凭证，不包含聊天记录。
 """
 from __future__ import annotations
 
@@ -31,37 +29,6 @@ CREATE TABLE IF NOT EXISTS accounts(
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
-CREATE TABLE IF NOT EXISTS chats(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER NOT NULL,
-    peer_id INTEGER NOT NULL,
-    peer_type TEXT NOT NULL DEFAULT 'user',
-    title TEXT NOT NULL DEFAULT '',
-    username TEXT NOT NULL DEFAULT '',
-    unread INTEGER NOT NULL DEFAULT 0,
-    last_msg_at TEXT NOT NULL DEFAULT '',
-    last_msg_text TEXT NOT NULL DEFAULT '',
-    last_sender TEXT NOT NULL DEFAULT '',
-    updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    UNIQUE(account_id, peer_id)
-);
-CREATE TABLE IF NOT EXISTS messages(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER NOT NULL,
-    chat_id INTEGER NOT NULL,
-    peer_id INTEGER NOT NULL,
-    msg_id INTEGER NOT NULL,
-    sender_id INTEGER,
-    sender_name TEXT NOT NULL DEFAULT '',
-    is_out INTEGER NOT NULL DEFAULT 0,
-    text TEXT NOT NULL DEFAULT '',
-    media_type TEXT NOT NULL DEFAULT '',
-    media_name TEXT NOT NULL DEFAULT '',
-    media_size INTEGER NOT NULL DEFAULT 0,
-    msg_date TEXT NOT NULL DEFAULT '',
-    saved_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-    UNIQUE(account_id, peer_id, msg_id)
-);
 CREATE TABLE IF NOT EXISTS events(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id INTEGER NOT NULL,
@@ -76,9 +43,6 @@ CREATE TABLE IF NOT EXISTS logs(
     source TEXT NOT NULL DEFAULT '',
     message TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_chats_account ON chats(account_id, last_msg_at DESC);
-CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, msg_id DESC);
-CREATE INDEX IF NOT EXISTS idx_messages_account ON messages(account_id, msg_id DESC);
 CREATE INDEX IF NOT EXISTS idx_events_account ON events(account_id, id DESC);
 """
 
@@ -98,6 +62,25 @@ class Store:
         self._conn.executescript(SCHEMA)
         self._conn.commit()
         self._migrate()
+        self._memory_chats: dict[tuple[int, int], dict] = {}
+        self._memory_messages: dict[tuple[int, int, int], dict] = {}
+        self._chat_seq = 0
+        self._msg_seq = 0
+        self._purge_persisted_content()
+
+    def _purge_persisted_content(self):
+        """旧版本建过聊天表；启动时直接删表，数据库只留账号与运行日志。"""
+        with self._lock:
+            names = {r["name"] for r in self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            if "chats" in names or "messages" in names:
+                self._conn.execute("DROP TABLE IF EXISTS messages")
+                self._conn.execute("DROP TABLE IF EXISTS chats")
+                self._conn.commit()
+                try:
+                    self._conn.execute("VACUUM")
+                except sqlite3.Error:
+                    pass
 
     def _migrate(self):
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(accounts)")}
@@ -152,8 +135,13 @@ class Store:
 
     def delete_account(self, account_id: int):
         with self._lock:
-            for table in ("messages", "chats", "events"):
-                self._conn.execute(f"DELETE FROM {table} WHERE account_id=?", (account_id,))
+            for key in list(self._memory_chats):
+                if key[0] == account_id:
+                    self._memory_chats.pop(key, None)
+            for key in list(self._memory_messages):
+                if key[0] == account_id:
+                    self._memory_messages.pop(key, None)
+            self._conn.execute("DELETE FROM events WHERE account_id=?", (account_id,))
             self._conn.execute("DELETE FROM accounts WHERE id=?", (account_id,))
             self._conn.commit()
 
@@ -174,129 +162,151 @@ class Store:
     def set_auth_state(self, account_id: int, state: str):
         self.update_account(account_id, auth_state=state)
 
-    # ---------------- 会话 ----------------
+    # ---------------- 会话与消息（仅本次运行的内存） ----------------
     def upsert_chat(self, account_id: int, peer_id: int, peer_type: str,
                     title: str, username: str = "", unread: int | None = None,
                     last_msg_at: str | None = None, last_msg_text: str | None = None,
                     last_sender: str | None = None) -> int:
         with self._lock:
-            self._conn.execute(
-                """INSERT INTO chats(account_id,peer_id,peer_type,title,username,
-                                     unread,last_msg_at,last_msg_text,last_sender,updated_at)
-                   VALUES(?,?,?,?,?,?,?,?,?,datetime('now','localtime'))
-                   ON CONFLICT(account_id,peer_id) DO UPDATE SET
-                     peer_type=CASE WHEN excluded.peer_type<>'' THEN excluded.peer_type ELSE chats.peer_type END,
-                     title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE chats.title END,
-                     username=CASE WHEN excluded.username<>'' THEN excluded.username ELSE chats.username END,
-                     unread=CASE WHEN ? IS NULL THEN chats.unread ELSE excluded.unread END,
-                     last_msg_at=CASE WHEN ? IS NULL THEN chats.last_msg_at ELSE excluded.last_msg_at END,
-                     last_msg_text=CASE WHEN ? IS NULL THEN chats.last_msg_text ELSE excluded.last_msg_text END,
-                     last_sender=CASE WHEN ? IS NULL THEN chats.last_sender ELSE excluded.last_sender END,
-                     updated_at=excluded.updated_at""",
-                (account_id, peer_id, peer_type, title, username, unread or 0,
-                 last_msg_at or "", last_msg_text or "", last_sender or "",
-                 unread, last_msg_at, last_msg_text, last_sender))
-            self._conn.commit()
-            row = self._conn.execute(
-                "SELECT id FROM chats WHERE account_id=? AND peer_id=?",
-                (account_id, peer_id)).fetchone()
-            return int(row["id"])
+            key = (int(account_id), int(peer_id))
+            chat = self._memory_chats.get(key)
+            if chat is None:
+                self._chat_seq += 1
+                chat = {
+                    "id": self._chat_seq, "account_id": key[0],
+                    "peer_id": key[1], "peer_type": peer_type or "user",
+                    "title": title or "", "username": username or "",
+                    "unread": 0, "last_msg_at": "", "last_msg_text": "",
+                    "last_sender": "", "updated_at": now(),
+                }
+                self._memory_chats[key] = chat
+            if peer_type:
+                chat["peer_type"] = peer_type
+            if title:
+                chat["title"] = title
+            if username:
+                chat["username"] = username
+            if unread is not None:
+                chat["unread"] = max(0, int(unread))
+            if last_msg_at is not None:
+                chat["last_msg_at"] = last_msg_at or ""
+            if last_msg_text is not None:
+                chat["last_msg_text"] = last_msg_text or ""
+            if last_sender is not None:
+                chat["last_sender"] = last_sender or ""
+            chat["updated_at"] = now()
+            return int(chat["id"])
 
     def chat_by_peer(self, account_id: int, peer_id: int) -> dict | None:
-        rows = self._q("SELECT * FROM chats WHERE account_id=? AND peer_id=?",
-                       (account_id, peer_id))
-        return rows[0] if rows else None
+        with self._lock:
+            chat = self._memory_chats.get((int(account_id), int(peer_id)))
+            return dict(chat) if chat else None
 
     def get_chat(self, chat_id: int) -> dict | None:
-        rows = self._q("SELECT * FROM chats WHERE id=?", (chat_id,))
-        return rows[0] if rows else None
+        with self._lock:
+            for chat in self._memory_chats.values():
+                if chat["id"] == int(chat_id):
+                    return dict(chat)
+        return None
 
     def list_chats(self, account_id: int | None = None, peer_type: str | None = None,
                    keyword: str = "", limit: int = 500) -> list[dict]:
-        sql, params = "SELECT * FROM chats", []
-        cond = []
-        if account_id is not None:
-            cond.append("account_id=?")
-            params.append(account_id)
-        if peer_type:
-            cond.append("peer_type=?")
-            params.append(peer_type)
-        if keyword:
-            cond.append("(title LIKE ? OR username LIKE ? OR last_msg_text LIKE ?)")
-            params.extend([f"%{keyword}%"] * 3)
-        if cond:
-            sql += " WHERE " + " AND ".join(cond)
-        sql += " ORDER BY last_msg_at DESC, id DESC LIMIT ?"
-        params.append(limit)
-        return self._q(sql, tuple(params))
+        with self._lock:
+            rows = []
+            kw = (keyword or "").lower()
+            for chat in self._memory_chats.values():
+                if account_id is not None and chat["account_id"] != int(account_id):
+                    continue
+                if peer_type and chat["peer_type"] != peer_type:
+                    continue
+                if kw:
+                    text = f"{chat['title']} {chat['username']} {chat['last_msg_text']}".lower()
+                    if kw not in text:
+                        continue
+                rows.append(dict(chat))
+            rows.sort(key=lambda c: (c["last_msg_at"], c["id"]), reverse=True)
+            return rows[:int(limit)]
 
     def set_chat_unread(self, chat_id: int, unread: int):
-        self._x("UPDATE chats SET unread=? WHERE id=?", (max(0, int(unread)), chat_id))
+        with self._lock:
+            for chat in self._memory_chats.values():
+                if chat["id"] == int(chat_id):
+                    chat["unread"] = max(0, int(unread))
+                    return
 
     def unread_total(self, account_id: int) -> int:
-        rows = self._q("SELECT COALESCE(SUM(unread),0) n FROM chats WHERE account_id=?",
-                       (account_id,))
-        return int(rows[0]["n"]) if rows else 0
+        with self._lock:
+            return sum(int(c["unread"]) for c in self._memory_chats.values()
+                       if c["account_id"] == int(account_id))
 
-    # ---------------- 消息 ----------------
     def add_message(self, account_id: int, chat_id: int, peer_id: int, msg_id: int,
                     sender_id: int | None, sender_name: str, text: str,
                     is_out: int = 0, media_type: str = "", media_name: str = "",
                     media_size: int = 0, msg_date: str = "") -> bool:
         with self._lock:
-            cur = self._conn.execute(
-                """INSERT INTO messages(account_id,chat_id,peer_id,msg_id,sender_id,
-                                        sender_name,is_out,text,media_type,media_name,
-                                        media_size,msg_date)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-                   ON CONFLICT(account_id,peer_id,msg_id) DO NOTHING""",
-                (account_id, chat_id, peer_id, msg_id, sender_id, sender_name,
-                 int(bool(is_out)), text, media_type, media_name, media_size, msg_date))
-            self._conn.commit()
-            return cur.rowcount > 0
+            key = (int(account_id), int(peer_id), int(msg_id))
+            if key in self._memory_messages:
+                return False
+            self._msg_seq += 1
+            self._memory_messages[key] = {
+                "id": self._msg_seq, "account_id": key[0],
+                "chat_id": int(chat_id), "peer_id": key[1], "msg_id": key[2],
+                "sender_id": sender_id, "sender_name": sender_name or "",
+                "is_out": int(bool(is_out)), "text": text or "",
+                "media_type": media_type or "", "media_name": media_name or "",
+                "media_size": int(media_size or 0), "msg_date": msg_date or "",
+                "saved_at": now(),
+            }
+            return True
 
     def list_messages(self, chat_id: int, before_msg_id: int | None = None,
                       limit: int = 60) -> list[dict]:
-        sql, params = "SELECT * FROM messages WHERE chat_id=?", [chat_id]
-        if before_msg_id:
-            sql += " AND msg_id<?"
-            params.append(before_msg_id)
-        sql += " ORDER BY msg_id DESC LIMIT ?"
-        params.append(limit)
-        return self._q(sql, tuple(params))
+        with self._lock:
+            rows = [dict(m) for m in self._memory_messages.values()
+                    if m["chat_id"] == int(chat_id)
+                    and (not before_msg_id or m["msg_id"] < int(before_msg_id))]
+        rows.sort(key=lambda m: m["msg_id"], reverse=True)
+        return rows[:int(limit)]
 
     def get_message(self, account_id: int, peer_id: int, msg_id: int) -> dict | None:
-        rows = self._q("""SELECT * FROM messages
-                          WHERE account_id=? AND peer_id=? AND msg_id=?""",
-                       (account_id, peer_id, msg_id))
-        return rows[0] if rows else None
+        with self._lock:
+            msg = self._memory_messages.get(
+                (int(account_id), int(peer_id), int(msg_id)))
+            return dict(msg) if msg else None
 
     def search_messages(self, keyword: str, account_id: int | None = None,
                         chat_id: int | None = None, limit: int = 200) -> list[dict]:
-        sql, params = "SELECT * FROM messages WHERE text LIKE ?", [f"%{keyword}%"]
-        if account_id is not None:
-            sql += " AND account_id=?"
-            params.append(account_id)
-        if chat_id is not None:
-            sql += " AND chat_id=?"
-            params.append(chat_id)
-        sql += " ORDER BY msg_date DESC, id DESC LIMIT ?"
-        params.append(limit)
-        return self._q(sql, tuple(params))
+        with self._lock:
+            rows = []
+            for msg in self._memory_messages.values():
+                if keyword and keyword.lower() not in (msg["text"] or "").lower():
+                    continue
+                if account_id is not None and msg["account_id"] != int(account_id):
+                    continue
+                if chat_id is not None and msg["chat_id"] != int(chat_id):
+                    continue
+                rows.append(dict(msg))
+            rows.sort(key=lambda m: (m["msg_date"], m["id"]), reverse=True)
+            return rows[:int(limit)]
 
     def latest_message(self, account_id: int) -> dict | None:
-        rows = self._q("SELECT * FROM messages WHERE account_id=? ORDER BY id DESC LIMIT 1",
-                       (account_id,))
-        return rows[0] if rows else None
+        with self._lock:
+            rows = [m for m in self._memory_messages.values()
+                    if m["account_id"] == int(account_id)]
+            return dict(max(rows, key=lambda m: m["id"])) if rows else None
 
     def recent_messages(self, limit: int = 12) -> list[dict]:
-        return self._q(
-            """SELECT m.*, COALESCE(c.title,'') AS title
-               FROM messages m LEFT JOIN chats c ON c.id=m.chat_id
-               ORDER BY m.id DESC LIMIT ?""", (int(limit),))
+        with self._lock:
+            rows = [dict(m) for m in self._memory_messages.values()]
+            rows.sort(key=lambda m: m["id"], reverse=True)
+            rows = rows[:int(limit)]
+            for msg in rows:
+                chat = self.get_chat(msg["chat_id"])
+                msg["title"] = chat["title"] if chat else ""
+            return rows
 
     def ingest(self, p: dict) -> dict:
-        """写入一条消息并更新会话；同一 msg_id 只保留一次。"""
+        """写入一条内存消息并更新会话；同一 msg_id 只保留一次。"""
         aid = int(p["account_id"])
         peer_id = int(p["peer_id"])
         chat_id = self.upsert_chat(
@@ -311,16 +321,18 @@ class Store:
         unread = 0
         if is_new and not int(p.get("is_out", 0)):
             with self._lock:
-                self._conn.execute("UPDATE chats SET unread=unread+1 WHERE id=?", (chat_id,))
-                self._conn.commit()
-            unread = int(self.get_chat(chat_id)["unread"])
+                for chat in self._memory_chats.values():
+                    if chat["id"] == chat_id:
+                        chat["unread"] = int(chat["unread"]) + 1
+                        unread = int(chat["unread"])
+                        break
         else:
             chat = self.get_chat(chat_id)
             unread = int(chat["unread"]) if chat else 0
         return {"chat_id": chat_id, "is_new": is_new, "unread": unread}
 
     def save_history(self, p: dict, unread: int | None = None) -> int:
-        """写入历史消息（不增加未读），返回 chat_id。"""
+        """写入历史消息（仅内存，不增加未读），返回 chat_id。"""
         aid = int(p["account_id"])
         peer_id = int(p["peer_id"])
         chat_id = self.upsert_chat(
@@ -357,10 +369,13 @@ class Store:
 
     def stats(self) -> dict:
         accounts = self.list_accounts()
+        with self._lock:
+            chat_count = len(self._memory_chats)
+            message_count = len(self._memory_messages)
         return {
             "accounts": len(accounts),
             "online": sum(1 for a in accounts if a["status"] == "online"),
-            "chats": len(self._q("SELECT id FROM chats")),
-            "messages": len(self._q("SELECT id FROM messages")),
+            "chats": chat_count,
+            "messages": message_count,
             "unread": sum(self.unread_total(a["id"]) for a in accounts),
         }

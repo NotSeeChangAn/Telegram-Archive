@@ -51,25 +51,31 @@ def test_history_does_not_bump_unread(store):
 
 
 def _patch_backup_dirs(monkeypatch, tmp_path):
+    _patch_backup_root(monkeypatch, tmp_path)
+
+
+def _patch_backup_root(monkeypatch, root):
     paths = {name: (lambda p=p: p) for name, p in {
-        "db_path": tmp_path / "archive.db",
-        "settings_path": tmp_path / "settings.json",
-        "sessions_dir": tmp_path / "sessions",
-        "backups_dir": tmp_path / "backups",
-        "media_dir": tmp_path / "media",
+        "db_path": root / "archive.db",
+        "settings_path": root / "settings.json",
+        "sessions_dir": root / "sessions",
+        "backups_dir": root / "backups",
+        "media_dir": root / "media",
     }.items()}
-    (tmp_path / "sessions").mkdir()
-    (tmp_path / "backups").mkdir()
+    (root / "sessions").mkdir(parents=True, exist_ok=True)
+    (root / "backups").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(backup, "db_path", paths["db_path"])
     monkeypatch.setattr(backup, "settings_path", paths["settings_path"])
     monkeypatch.setattr(backup, "sessions_dir", paths["sessions_dir"])
     monkeypatch.setattr(backup, "backups_dir", paths["backups_dir"])
-    monkeypatch.setattr(backup, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(backup, "session_path",
+                        lambda aid: root / "sessions" / f"account_{aid}")
     monkeypatch.setattr(backup, "ensure_dirs", lambda: None)
 
 
 def test_backup_roundtrip_and_password(monkeypatch, tmp_path, store):
     _patch_backup_dirs(monkeypatch, tmp_path)
+    store.add_account("+8613800000001", "工作号")
     store._conn.close()
     src = sqlite3.connect(str(tmp_path / "archive.db"))
     s2 = sqlite3.connect(str(store.path))
@@ -83,16 +89,69 @@ def test_backup_roundtrip_and_password(monkeypatch, tmp_path, store):
     zpath = tmp_path / "out" / "b.zip"
     info = backup.export_backup(zpath, "password123", include_proxy=False)
     assert info["sessions"] == 1
+    assert info["accounts"] == 1
     data = zpath.read_bytes()
     assert b"fake-session" not in data  # Session 不以明文进入压缩包
+    import zipfile
+    with zipfile.ZipFile(zpath) as zf:
+        names = zf.namelist()
+    assert "data/accounts.json" in names
+    assert not any("archive.db" in n or "messages" in n for n in names)
     manifest = backup.inspect_backup(zpath)
-    assert manifest["version"] == 1
+    assert manifest["version"] == 2
+    assert manifest["account_count"] == 1
 
     result = backup.restore_backup(zpath, "password123")
     assert result["sessions"] == 1
     assert (tmp_path / "sessions" / "account_1.session").read_bytes() == b"fake-session"
     with pytest.raises(backup.BackupError):
         backup.restore_backup(zpath, "badpass")
+
+
+def test_account_package_migrates_without_chat_tables(monkeypatch, tmp_path):
+    pc1 = tmp_path / "pc1"
+    pc2 = tmp_path / "pc2"
+    _patch_backup_root(monkeypatch, pc1)
+    s1 = Store(pc1 / "archive.db")
+    aid = s1.add_account("+8613800000123", "迁移号")
+    s1.close()
+    (pc1 / "sessions" / f"account_{aid}.session").write_bytes(b"portable-session")
+    (pc1 / "settings.json").write_text(
+        json.dumps({"api_id": 777, "api_hash": "a" * 32}), "utf-8")
+    pkg = pc1 / "out" / "migrate.zip"
+    backup.export_backup(pkg, "migrate123")
+
+    _patch_backup_root(monkeypatch, pc2)
+    s2 = Store(pc2 / "archive.db")
+    s2.close()
+    result = backup.restore_backup(pkg, "migrate123")
+    assert result["added"] == 1 and result["sessions"] == 1
+    assert (pc2 / "sessions" / "account_1.session").read_bytes() == b"portable-session"
+    conn = sqlite3.connect(str(pc2 / "archive.db"))
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert "chats" not in tables and "messages" not in tables
+    cfg = load_settings(pc2 / "settings.json")
+    assert cfg["api_id"] == 777 and cfg["api_hash"] == "a" * 32
+
+
+def test_store_drops_old_message_tables(tmp_path):
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(str(path))
+    conn.executescript("""
+    CREATE TABLE chats(id INTEGER PRIMARY KEY, account_id INTEGER, title TEXT);
+    CREATE TABLE messages(id INTEGER PRIMARY KEY, account_id INTEGER, text TEXT);
+    INSERT INTO chats(account_id, title) VALUES(1, '旧会话');
+    INSERT INTO messages(account_id, text) VALUES(1, '旧消息');
+    """)
+    conn.commit()
+    conn.close()
+    s = Store(path)
+    s.close()
+    conn = sqlite3.connect(str(path))
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    conn.close()
+    assert "chats" not in tables and "messages" not in tables
 
 
 def test_corrupt_backup_rejected(monkeypatch, tmp_path):

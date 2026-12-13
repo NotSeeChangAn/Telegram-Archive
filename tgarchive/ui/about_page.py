@@ -5,8 +5,8 @@ import webbrowser
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from .. import __version__, updater
@@ -45,17 +45,17 @@ class AboutPage(QWidget):
         lay = QVBoxLayout(card)
         lay.setContentsMargins(22, 20, 22, 20)
         lay.setSpacing(8)
-        name = QLabel("Telegram 消息存档")
+        name = QLabel("Telegram 账号助手")
         name.setStyleSheet("font-size:18px;font-weight:700;")
         lay.addWidget(name)
-        ver = QLabel(f"版本 {__version__} · Windows 本地多账号消息存档")
+        ver = QLabel(f"版本 {__version__} · Windows 本地多账号登录管理")
         ver.setStyleSheet(theme.MUTED_QSS)
         lay.addWidget(ver)
         desc = QLabel(
-            "把多个 Telegram 账号的会话与消息保存在本机，按账号、群组、频道分类浏览，"
-            "需要时由你本人手动回复。\n"
-            "程序不包含自动发送、群发、素材轮播或任何定时投递功能；"
-            "所有网络请求都只用于读取消息和用户主动点击发送。")
+            "保存多个 Telegram 账号的登录凭证，连接后可查看各账号的会话和消息，"
+            "需要时由你本人手动发送。\n"
+            "程序不把聊天记录写入数据库，退出后消息缓存即清空；"
+            "导出包只含账号登录信息，迁移到新电脑后无需重新输入验证码。")
         desc.setWordWrap(True)
         lay.addWidget(desc)
         directory = QLabel(f"数据目录：{data_dir()}")
@@ -88,26 +88,11 @@ class AboutPage(QWidget):
         head.addWidget(self.lbl_version)
         ul.addLayout(head)
         hint = QLabel(
-            "从 GitHub Releases 检查正式版本；没有 VPN 时自动使用内置更新镜像，"
-            "优先下载轻量补丁。不会自动安装预发布版。")
+            "内置更新源：自动检查 GitHub 正式版本；没有 VPN 时使用内置镜像，"
+            "优先下载轻量补丁。无需填写仓库、令牌或代理。")
         hint.setWordWrap(True)
         hint.setStyleSheet(theme.MUTED_QSS)
         ul.addWidget(hint)
-        form = QFormLayout()
-        self.up_owner = QLineEdit()
-        self.up_owner.setPlaceholderText("GitHub 用户名 / 组织")
-        self.up_repo = QLineEdit()
-        self.up_repo.setPlaceholderText("仓库名")
-        self.up_token = QLineEdit()
-        self.up_token.setEchoMode(QLineEdit.Password)
-        self.up_token.setPlaceholderText("私有仓库只读令牌（可留空）")
-        self.up_proxy = QLineEdit()
-        self.up_proxy.setPlaceholderText("更新代理，例如 http://127.0.0.1:10808（可留空）")
-        form.addRow("Owner", self.up_owner)
-        form.addRow("Repository", self.up_repo)
-        form.addRow("令牌", self.up_token)
-        form.addRow("代理", self.up_proxy)
-        ul.addLayout(form)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -128,7 +113,7 @@ class AboutPage(QWidget):
         ul.addWidget(self.status)
         root.addWidget(upd)
 
-        note = QLabel("账号 Session 属于敏感登录凭证：导出备份必须设密码，"
+        note = QLabel("账号 Session 属于敏感登录凭证：导出账号包必须设密码，"
                       "日志中不会打印完整 Session，也不会把账号数据上传到 GitHub。")
         note.setWordWrap(True)
         note.setStyleSheet(theme.MUTED_QSS)
@@ -142,22 +127,6 @@ class AboutPage(QWidget):
         self.btn_install.clicked.connect(self.install)
         self.backend.update_progress.connect(self._on_progress)
         self.backend.update_stage.connect(self._on_stage)
-        self.load()
-
-    def load(self):
-        s = self.backend.settings
-        self.up_owner.setText(s.get("update_owner") or "NotSeeChangAn")
-        self.up_repo.setText(s.get("update_repo") or "Telegram-Archive")
-        self.up_token.setText(s.get("update_token") or "")
-        self.up_proxy.setText(s.get("update_proxy") or "")
-
-    def _save_cfg(self):
-        self.backend.save_settings({
-            "update_owner": self.up_owner.text().strip() or "NotSeeChangAn",
-            "update_repo": self.up_repo.text().strip() or "Telegram-Archive",
-            "update_token": self.up_token.text().strip(),
-            "update_proxy": self.up_proxy.text().strip(),
-        })
 
     def _on_progress(self, done: int, total: int):
         if total:
@@ -171,12 +140,19 @@ class AboutPage(QWidget):
     def _on_stage(self, text: str):
         self.status.setText(text)
 
+    def _update_settings(self) -> dict:
+        s = dict(self.backend.settings)
+        s["update_owner"] = "NotSeeChangAn"
+        s["update_repo"] = "Telegram-Archive"
+        s["update_token"] = ""
+        s["update_proxy"] = ""
+        return s
+
     def check(self):
-        self._save_cfg()
         self.btn_check.setEnabled(False)
         self.btn_install.setEnabled(False)
         self.status.setText("正在检查最新正式版本…")
-        self.backend.run_bg(lambda: updater.check_update(self.backend.settings),
+        self.backend.run_bg(lambda: updater.check_update(self._update_settings()),
                             self._check_done)
 
     def _check_done(self, info, error):
@@ -211,8 +187,8 @@ class AboutPage(QWidget):
         self.progress.setValue(0)
         self.status.setText("准备下载…")
         info = self.update_info
-        token = self.backend.settings.get("update_token") or ""
-        settings = dict(self.backend.settings)
+        token = ""
+        settings = self._update_settings()
 
         def work():
             patch = info.get("patch")

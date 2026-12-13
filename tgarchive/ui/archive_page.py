@@ -1,4 +1,4 @@
-"""消息存档：按账号浏览本地已存消息，查看上下文，手动回复。"""
+"""消息查看：浏览本次运行收到的消息，查看上下文，手动回复。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -30,11 +30,11 @@ class ArchivePage(QWidget):
         root.setSpacing(12)
 
         head = QHBoxLayout()
-        title = QLabel("消息存档")
+        title = QLabel("消息查看")
         title.setStyleSheet(theme.TITLE_QSS)
         head.addWidget(title)
         head.addStretch(1)
-        self.hint = QLabel("消息只保存在本机数据库，不会自动发送")
+        self.hint = QLabel("只读当前会话，退出后清空；不会写入数据库")
         self.hint.setStyleSheet(theme.MUTED_QSS)
         head.addWidget(self.hint)
         root.addLayout(head)
@@ -52,7 +52,7 @@ class ArchivePage(QWidget):
         self.cb_type.addItem("频道", "channel")
         bar.addWidget(self.cb_type)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("筛选会话；按回车可搜索全部已存消息…")
+        self.search.setPlaceholderText("筛选当前账号的会话…")
         self.search.setClearButtonEnabled(True)
         bar.addWidget(self.search, 1)
         self.btn_sync = QPushButton("同步会话")
@@ -211,7 +211,7 @@ class ArchivePage(QWidget):
                 f"{title}  ·  {sender}  ·  {short_time(m['msg_date'])}\n{m['text'] or '[附件]'}")
             item.setData(Qt.UserRole, m)
             self.msg_view.addItem(item)
-        self.hint.setText(f"在本地存档中找到 {len(rows)} 条包含“{keyword}”的消息")
+        self.hint.setText(f"在本次缓存中找到 {len(rows)} 条包含“{keyword}”的消息")
 
     def _open_search_result(self, m: dict):
         for i in range(self.chat_list.count()):

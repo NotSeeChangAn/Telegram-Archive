@@ -72,7 +72,7 @@ def _req(url: str, token: str = "", proxy: str | None = None) -> bytes:
             raise UpdateError("仓库或 Release 不存在（404）。") from e
         if e.code in (401, 403):
             raise UpdateError("GitHub 拒绝访问（401/403）：可能是速率限制，"
-                              "或私有仓库需要在设置里配置只读令牌。") from e
+                              "请稍后重试或检查网络代理。") from e
         raise UpdateError(f"GitHub 接口错误：HTTP {e.code}") from e
     except urllib.error.URLError as e:
         raise UpdateError(f"无法连接 GitHub：{e.reason}") from e

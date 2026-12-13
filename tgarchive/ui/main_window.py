@@ -20,7 +20,7 @@ from .icons import app_icon
 from .monitor_page import MonitorPage
 from .settings_page import SettingsPage
 
-NAV = ("仪表盘", "账号管理", "消息存档", "连接监控", "数据管理", "软件设置", "关于")
+NAV = ("仪表盘", "账号管理", "消息查看", "连接监控", "账号数据", "软件设置", "关于")
 PAGE_ATTRS = ("dashboard", "accounts", "archive", "monitor", "backup", "settings", "about")
 
 
@@ -28,7 +28,7 @@ class MainWindow(QMainWindow):
     def __init__(self, backend):
         super().__init__()
         self.backend = backend
-        self.setWindowTitle("Telegram 消息存档")
+        self.setWindowTitle("Telegram 账号助手")
         self.resize(1280, 820)
         self.setMinimumSize(1040, 680)
         self.setWindowIcon(app_icon())
@@ -53,10 +53,10 @@ class MainWindow(QMainWindow):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 18, 0, 14)
         sl.setSpacing(4)
-        logo = QLabel("  Telegram 存档")
+        logo = QLabel("  Telegram 账号")
         logo.setObjectName("brand")
         sl.addWidget(logo)
-        sub = QLabel("  本地消息 · 手动收发")
+        sub = QLabel("  本地登录 · 手动收发")
         sub.setObjectName("brandSub")
         sl.addWidget(sub)
         sl.addSpacing(14)
@@ -93,7 +93,7 @@ class MainWindow(QMainWindow):
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(app_icon(), self)
-        self.tray.setToolTip("Telegram 消息存档")
+        self.tray.setToolTip("Telegram 账号助手")
         menu = QMenu()
         show = QAction("显示主界面", self)
         show.triggered.connect(self.showNormal)
