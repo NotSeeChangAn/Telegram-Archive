@@ -40,8 +40,8 @@ build_exe.bat
 产物：
 
 - `dist/Telegram_Archive/Telegram_Archive.exe`（onedir，双击即可运行，目标电脑不需要 Python/Node.js）
-- `release/TelegramArchive_EXE_v1.0.3.zip`
-- `release/TelegramArchive_Source_v1.0.3.zip`
+- `release/TelegramArchive_EXE_v1.0.4.zip`
+- `release/TelegramArchive_Source_v1.0.4.zip`
 - `release/SHA256SUMS.txt`
 
 ## 数据目录与迁移

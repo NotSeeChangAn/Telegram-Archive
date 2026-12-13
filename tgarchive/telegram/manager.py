@@ -72,6 +72,11 @@ class Manager:
         self.handles[aid] = h
         return h
 
+    def _start_watchdog(self, h: AccountWorker):
+        """登录成功后从后台工作线程启动看门狗，必须切回事件循环线程。"""
+        if self.loop.is_running():
+            self.loop.call_soon_threadsafe(h.start_watchdog)
+
     def _on_event(self, event: str, payload: dict):
         try:
             if event == "account_state":
@@ -195,7 +200,7 @@ class Manager:
                                       username=result.get("username", ""),
                                       first_name=result.get("first_name", ""))
             self.store.mark_online(account_id)
-            h.start_watchdog()
+            self._start_watchdog(h)
         elif result.get("need_password"):
             self.store.set_auth_state(account_id, "awaiting_password")
         return result
@@ -216,7 +221,7 @@ class Manager:
                                       username=result.get("username", ""),
                                       first_name=result.get("first_name", ""))
             self.store.mark_online(account_id)
-            h.start_watchdog()
+            self._start_watchdog(h)
         elif result.get("need_password"):
             self.store.set_auth_state(account_id, "awaiting_password")
         return result
@@ -231,7 +236,7 @@ class Manager:
                                       username=result.get("username", ""),
                                       first_name=result.get("first_name", ""))
             self.store.mark_online(account_id)
-            h.start_watchdog()
+            self._start_watchdog(h)
         return result
 
     # ---------------- 数据操作 ----------------

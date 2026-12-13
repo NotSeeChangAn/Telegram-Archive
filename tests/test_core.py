@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from tgarchive import backup, updater
 from tgarchive.settings import (decode_secret, encode_secret, load_settings,
                                 save_settings)
 from tgarchive.store import Store
+from tgarchive.telegram.manager import Manager
 
 
 @pytest.fixture()
@@ -142,3 +144,24 @@ def test_secret_roundtrip():
     assert token not in encoded
     assert decode_secret(encoded) == token
     assert decode_secret("") == ""
+
+
+def test_login_watchdog_starts_on_background_loop(store):
+    """登录回调在普通线程里，看门狗必须切回 asyncio 线程再创建任务。"""
+    manager = Manager(store, {"api_id": 1, "api_hash": "x"}, lambda *a: None)
+    manager.start()
+    aid = store.add_account("+8613800000099", "测试")
+    worker = manager.worker(store.get_account(aid))
+
+    async def fake_sign_in(code, password=""):
+        return {"ok": True, "username": "tester", "first_name": "测试"}
+
+    worker.sign_in = fake_sign_in
+    result = manager.submit_code(aid, "12345")
+    assert result["ok"] is True
+    deadline = time.time() + 1.5
+    while time.time() < deadline and worker._watch_task is None:
+        time.sleep(0.05)
+    assert worker._watch_task is not None
+    assert not worker._watch_task.get_loop().is_closed()
+    manager.stop()
