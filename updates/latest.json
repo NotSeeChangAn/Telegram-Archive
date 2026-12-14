@@ -1,21 +1,21 @@
 {
-  "version": "1.0.7",
-  "tag_name": "v1.0.7",
-  "notes": "消息查看改为聊天气泡，重整页面排版与卡片布局；修复浅色/深色主题切换后文字颜色不跟随的问题。",
-  "published_at": "2026-12-14T02:17:16+08:00",
-  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.7",
+  "version": "1.0.8",
+  "tag_name": "v1.0.8",
+  "notes": "修复手机端退出后账号仍显示在线的问题；同一份账号数据禁止多开，避免 Session 被同时使用导致失效。",
+  "published_at": "2026-12-14T13:52:34+08:00",
+  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.8",
   "assets": [
     {
-      "name": "TelegramArchive_EXE_v1.0.7.zip",
-      "size": 47521188,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.7/TelegramArchive_EXE_v1.0.7.zip",
-      "digest": "c8251ad1a755365041b4dff4fb88ec8068a838b72162eda9ae5ace0e0013209c"
+      "name": "TelegramArchive_EXE_v1.0.8.zip",
+      "size": 47526912,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.8/TelegramArchive_EXE_v1.0.8.zip",
+      "digest": "2a29d4c2fddf26b3d804329d298472d14d38b6e2738372f6a3ad4ae980ecb08d"
     },
     {
-      "name": "TelegramArchive_Patch_v1.0.7.zip",
-      "size": 6081243,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.7/TelegramArchive_Patch_v1.0.7.zip",
-      "digest": "77604e36def07730cf7299134b1f7ac6ac81b2385bbe57e486c9bebafd25642b"
+      "name": "TelegramArchive_Patch_v1.0.8.zip",
+      "size": 6087379,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.8/TelegramArchive_Patch_v1.0.8.zip",
+      "digest": "ba8ab34dafebe9e3fd08224b0d07583007403ccffda5a99b8fd4ddc2e8e181a2"
     }
   ]
 }
