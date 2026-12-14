@@ -33,11 +33,12 @@ if __name__ == "__main__":
         sys.exit(code)
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from tgarchive import APP_TITLE, __version__
 from tgarchive.bridge import Backend
 from tgarchive.paths import data_dir, ensure_dirs
+from tgarchive.single_instance import SingleInstance
 from tgarchive.ui.icons import app_icon
 from tgarchive.ui.main_window import MainWindow
 
@@ -82,8 +83,22 @@ def main() -> int:
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
 
+    guard = None
+    if "--selftest" not in sys.argv:
+        # 同一份 Session 不能被两个进程同时使用，否则 Telegram 可能直接注销 auth key。
+        guard = SingleInstance()
+        if not guard.acquire():
+            if not guard.signal_existing():
+                QMessageBox.information(
+                    None, APP_TITLE,
+                    "程序已经在运行，请从系统托盘或任务栏打开已有窗口。")
+            return 0
+
     backend = Backend()
     window = MainWindow(backend)
+    if guard is not None:
+        guard.set_activate(lambda: (
+            window.showNormal(), window.raise_(), window.activateWindow()))
     try:
         (data_dir() / "startup_ok").write_text("ok\n", "utf-8")
     except OSError:

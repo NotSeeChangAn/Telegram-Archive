@@ -14,7 +14,7 @@ from typing import Callable
 
 from ..settings import proxy_of
 from ..store import Store
-from .worker import AccountWorker, friendly_error
+from .worker import AccountWorker, friendly_error, is_auth_error
 
 log = logging.getLogger(__name__)
 
@@ -244,17 +244,34 @@ class Manager:
         h = self.handles.get(account_id)
         if h is None:
             raise RuntimeError("账号未连接，无法同步")
-        count = self.submit(h.sync_dialogs(int(self.settings.get("sync_dialog_limit", 100)),
-                                           ), timeout=240)
+        try:
+            count = self.submit(h.sync_dialogs(
+                int(self.settings.get("sync_dialog_limit", 100)),
+            ), timeout=240)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
         self.notify("chats_synced", {"account_id": account_id})
         return int(count)
+
+    def _raise_if_expired(self, account_id: int, h: AccountWorker,
+                          err: BaseException):
+        if not is_auth_error(err):
+            return
+        h.mark_expired(err)
+        raise RuntimeError(friendly_error(err)) from err
 
     def fetch_history(self, account_id: int, peer_id: int, limit: int = 40,
                       before_msg_id: int | None = None) -> int:
         h = self.handles.get(account_id)
         if h is None:
             raise RuntimeError("账号未连接，无法从 Telegram 拉取历史")
-        rows = self.submit(h.fetch_history(peer_id, limit, before_msg_id), timeout=120)
+        try:
+            rows = self.submit(h.fetch_history(peer_id, limit, before_msg_id),
+                               timeout=120)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
         self.notify("history_loaded", {"account_id": account_id, "peer_id": peer_id})
         return len(rows)
 
@@ -262,7 +279,11 @@ class Manager:
         h = self.handles.get(account_id)
         if h is None:
             raise RuntimeError("账号未连接，无法发送（请先启动该账号）")
-        result = self.submit(h.send_text(peer_id, text), timeout=120)
+        try:
+            result = self.submit(h.send_text(peer_id, text), timeout=120)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
         self.notify("message_sent", result)
         return result
 
@@ -270,13 +291,21 @@ class Manager:
         h = self.handles.get(account_id)
         if h is None:
             raise RuntimeError("账号未连接")
-        self.submit(h.mark_read(peer_id), timeout=60)
+        try:
+            self.submit(h.mark_read(peer_id), timeout=60)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
 
     def download(self, account_id: int, peer_id: int, msg_id: int) -> str:
         h = self.handles.get(account_id)
         if h is None:
             raise RuntimeError("账号未连接，无法下载附件")
-        return self.submit(h.download(peer_id, msg_id), timeout=300)
+        try:
+            return self.submit(h.download(peer_id, msg_id), timeout=300)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
 
     def health(self) -> dict:
         return {

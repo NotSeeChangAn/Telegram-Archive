@@ -274,7 +274,10 @@ class AccountsPage(QWidget):
         bar = QHBoxLayout()
         self.btn_add = QPushButton("添加账号")
         self.btn_add.setProperty("variant", "primary")
-        self.btn_code = QPushButton("验证码登录")
+        self.btn_code = QPushButton("登录 / 重新登录")
+        self.btn_code.setToolTip(
+            "手机端退出时只退出当前设备；如选择“终止其他会话”，"
+            "这里的登录也会被 Telegram 一并注销。")
         self.btn_qr = QPushButton("二维码登录")
         self.btn_start = QPushButton("启动选中")
         self.btn_stop = QPushButton("断开选中")
@@ -355,7 +358,15 @@ class AccountsPage(QWidget):
                     elif a["status"] in ("offline", "auth_required", "stopped"):
                         item.setForeground(theme.color("DANGER"))
                 self.table.setItem(r, c, item)
-        self.hint.setText(f"共 {len(accounts)} 个账号")
+        expired = sum(1 for a in self.accounts
+                      if a["status"] == "auth_required"
+                      or a["auth_state"] == "logged_out")
+        if expired:
+            self.hint.setText(
+                f"共 {len(accounts)} 个账号 · {expired} 个未登录或登录已失效，"
+                "选中后点“登录 / 重新登录”")
+        else:
+            self.hint.setText(f"共 {len(accounts)} 个账号")
 
     def _account(self, need=True) -> dict | None:
         row = self.table.currentRow()

@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Callable
 
 from telethon import TelegramClient, events
-from telethon.errors import SessionPasswordNeededError
+from telethon.errors import (AuthKeyUnregisteredError, SessionPasswordNeededError,
+                             SessionRevokedError, UnauthorizedError,
+                             UserDeactivatedError)
 from telethon.tl import types
 
 from ..paths import media_dir, session_path
@@ -45,6 +47,15 @@ def friendly_error(err: BaseException) -> str:
         if key in err.__class__.__name__ or key in text:
             return f"{cn}（{text}）"
     return text
+
+
+AUTH_ERRORS = (AuthKeyUnregisteredError, SessionRevokedError, UnauthorizedError,
+               UserDeactivatedError)
+
+
+def is_auth_error(err: BaseException) -> bool:
+    """是否是 Telegram 服务端判定这条登录会话已失效。"""
+    return isinstance(err, AUTH_ERRORS)
 
 
 def _fmt(value) -> str:
@@ -112,6 +123,8 @@ class AccountWorker:
         self._running = False
         self._watch_task: asyncio.Task | None = None
         self._reconnects = 0
+        self._expired = False
+        self._ticks = 0
 
     # ---------------- 生命周期 ----------------
     def _new_client(self) -> TelegramClient:
@@ -129,7 +142,42 @@ class AccountWorker:
         client = self._new_client()
         await client.connect()
         self._running = True
-        return await client.is_user_authorized()
+        self._expired = False
+        try:
+            # 不能用 is_user_authorized：Telethon 会缓存首次结果，
+            # 手机端或其他设备退出后这里仍会返回 True。
+            await client.get_me()
+            return True
+        except (AuthKeyUnregisteredError, SessionRevokedError,
+                UserDeactivatedError) as e:
+            self.mark_expired(e)
+            return False
+        except UnauthorizedError:
+            return False
+
+    def mark_expired(self, err: BaseException):
+        """Telegram 已注销这条 auth key：停止重试并通知界面重新登录。"""
+        if self._expired:
+            return
+        self._expired = True
+        self._running = False
+        self.notify("account_state", {
+            "account_id": self.account_id, "state": "auth_required",
+            "detail": "登录会话已失效（手机或其他设备退出/被终止），需要重新登录",
+            "error": friendly_error(err)})
+
+    async def _check_authorized(self, client: TelegramClient) -> bool:
+        """主动向服务端确认授权，避免 Telethon 的缓存误报在线。"""
+        try:
+            await client.get_me()
+            return True
+        except (AuthKeyUnregisteredError, SessionRevokedError,
+                UserDeactivatedError) as e:
+            self.mark_expired(e)
+            return False
+        except UnauthorizedError as e:
+            self.mark_expired(e)
+            return False
 
     async def stop(self):
         self._running = False
@@ -156,20 +204,24 @@ class AccountWorker:
                 continue
             try:
                 if client.is_connected():
+                    # 连接还在不代表授权还在，定期向服务端确认一次。
+                    self._ticks += 1
+                    if self._ticks % 3 == 0 and not await self._check_authorized(client):
+                        await client.disconnect()
+                        return
                     continue
                 self.notify("account_state", {"account_id": self.account_id,
                                               "state": "reconnecting",
                                               "detail": "连接已断开，正在重连"})
                 await client.connect()
-                if await client.is_user_authorized():
+                if await self._check_authorized(client):
                     self._reconnects = 0
                     self.notify("account_state", {"account_id": self.account_id,
                                                   "state": "online"})
                     asyncio.create_task(self.sync_dialogs())
                 else:
-                    self.notify("account_state", {"account_id": self.account_id,
-                                                  "state": "auth_required",
-                                                  "detail": "登录已失效，需要重新登录"})
+                    await client.disconnect()
+                    return
             except Exception as e:  # noqa: BLE001
                 self._reconnects += 1
                 self.notify("account_state", {
@@ -179,7 +231,27 @@ class AccountWorker:
                 await asyncio.sleep(min(60, 5 * self._reconnects))
 
     # ---------------- 登录 ----------------
+    async def _reset_session(self):
+        """重新登录前丢掉旧的 auth key；服务端已注销的 Session 不能复用。"""
+        self._expired = False
+        self._running = False
+        if self.client is not None:
+            try:
+                await self.client.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            self.client = None
+        path = Path(session_path(self.account_id))
+        for candidate in (path, Path(str(path) + "-journal")):
+            try:
+                candidate.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                log.warning("删除旧 Session 失败：%s", candidate)
+
     async def request_code(self):
+        await self._reset_session()
         client = self._new_client()
         await client.connect()
         sent = await client.send_code_request(self.phone)
@@ -190,19 +262,27 @@ class AccountWorker:
         client = self._new_client()
         await client.connect()
         if await client.is_user_authorized():
-            return await self._profile()
+            result = await self._profile()
+            self._running = True
+            self._expired = False
+            return result
         try:
             await client.sign_in(self.phone, code, phone_code_hash=self._code_hash)
         except SessionPasswordNeededError:
             if not password:
                 return {"need_password": True}
             await client.sign_in(password=password)
-        return await self._profile()
+        result = await self._profile()
+        self._running = True
+        self._expired = False
+        return result
 
     async def qr_start(self) -> str:
+        await self._reset_session()
         client = self._new_client()
         await client.connect()
         if await client.is_user_authorized():
+            self._running = True
             return ""
         self._qr = None
         if hasattr(client, "qr_login"):
@@ -221,12 +301,17 @@ class AccountWorker:
             return {"expired": True}
         except Exception as e:  # noqa: BLE001
             return {"error": friendly_error(e)}
+        self._running = True
+        self._expired = False
         return {"ok": True, **await self._profile()}
 
     async def qr_sign_in(self, password: str) -> dict:
         client = self._new_client()
         await client.sign_in(password=password)
-        return await self._profile()
+        result = await self._profile()
+        self._running = True
+        self._expired = False
+        return result
 
     async def _profile(self) -> dict:
         client = self._new_client()
@@ -243,9 +328,13 @@ class AccountWorker:
     # ---------------- 同步 ----------------
     async def sync_dialogs(self, limit: int = 100) -> int:
         client = self._new_client()
-        if not await client.is_user_authorized():
+        if not await self._check_authorized(client):
             return 0
-        dialogs = await client.get_dialogs(limit=int(limit or 100))
+        try:
+            dialogs = await client.get_dialogs(limit=int(limit or 100))
+        except AUTH_ERRORS as e:
+            self.mark_expired(e)
+            return 0
         for d in dialogs:
             entity = d.entity
             peer_id = int(d.id)
@@ -288,9 +377,13 @@ class AccountWorker:
 
     async def send_text(self, peer_id: int, text: str) -> dict:
         client = self._new_client()
-        if not await client.is_user_authorized():
-            raise RuntimeError("账号未登录，无法发送")
-        msg = await client.send_message(peer_id, text)
+        if not await self._check_authorized(client):
+            raise RuntimeError("账号登录已失效，请重新登录后再发送")
+        try:
+            msg = await client.send_message(peer_id, text)
+        except AUTH_ERRORS as e:
+            self.mark_expired(e)
+            raise
         payload = self._msg_payload(msg, peer_id, "", "")
         if self.store is not None:
             info = self.store.ingest(payload)
