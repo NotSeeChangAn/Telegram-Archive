@@ -40,9 +40,9 @@ build_exe.bat
 产物：
 
 - `dist/Telegram_Archive/Telegram_Archive.exe`（onedir，双击即可运行，目标电脑不需要 Python/Node.js）
-- `release/TelegramArchive_EXE_v1.1.0.zip`
-- `release/TelegramArchive_Patch_v1.1.0.zip`
-- `release/TelegramArchive_Source_v1.1.0.zip`
+- `release/TelegramArchive_EXE_v1.1.1.zip`
+- `release/TelegramArchive_Patch_v1.1.1.zip`
+- `release/TelegramArchive_Source_v1.1.1.zip`
 - `release/SHA256SUMS.txt`
 
 ## 数据目录与迁移
@@ -107,4 +107,5 @@ tools/                  打包与发布脚本
 ## 许可
 
 MIT，见 `LICENSE`。
+
 

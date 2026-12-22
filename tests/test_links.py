@@ -21,6 +21,18 @@ def test_find_links_strips_trailing_punctuation():
     assert links[0][2] == "https://t.me/+AbCdEf123456"
 
 
+def test_find_links_keeps_query_string():
+    links = find_links("这是邀请 https://t.me/soso?start=a_5493151958\n[other] (21.1 KB)")
+    assert links[0][2] == "https://t.me/soso?start=a_5493151958"
+    assert links[0][3] == "https://t.me/soso?start=a_5493151958"
+
+
+def test_find_links_right_after_chinese_text():
+    assert [i[2] for i in find_links("进群看https://t.me/+AbCdEf123456吧")] \
+        == ["https://t.me/+AbCdEf123456"]
+    assert [i[2] for i in find_links("问一下@yonghumyong")] == ["@yonghumyong"]
+
+
 def test_find_links_ignores_plain_url():
     assert [i[2] for i in find_links("https://example.com/t.me/abc")] == []
 
@@ -42,6 +54,10 @@ def test_parse_link_kinds():
     assert parse_link("https://t.me/somegroup") == ("username", "somegroup")
     assert parse_link("t.me/somegroup/12") == ("username", "somegroup")
     assert parse_link("https://example.com") == ("", "")
+    assert parse_link("https://t.me/soso?start=a_5493151958") == ("username", "soso")
+    assert parse_link("t.me/+AbCdEf123456/?x=1") == ("invite", "AbCdEf123456")
+    assert parse_link("tg://resolve?domain=soso") == ("username", "soso")
+    assert parse_link("tg://join?invite=AbCdEf123456") == ("invite", "AbCdEf123456")
 
 
 def test_normalize_url():
