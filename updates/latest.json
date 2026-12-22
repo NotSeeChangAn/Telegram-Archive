@@ -1,21 +1,21 @@
 {
-  "version": "1.1.0",
-  "tag_name": "v1.1.0",
-  "notes": "消息里的 @用户名 也能点击查看用户资料，并直接打开会话发消息。",
-  "published_at": "2026-12-22T13:13:09+08:00",
-  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.1.0",
+  "version": "1.1.1",
+  "tag_name": "v1.1.1",
+  "notes": "修复消息里带参数的 Telegram 链接只识别一半的问题。",
+  "published_at": "2026-12-22T13:22:31+08:00",
+  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.1.1",
   "assets": [
     {
-      "name": "TelegramArchive_EXE_v1.1.0.zip",
-      "size": 47548180,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.1.0/TelegramArchive_EXE_v1.1.0.zip",
-      "digest": "d65a755875ad70232dac26945dc583b1c899f13edb0a3721301ad73052c2a1da"
+      "name": "TelegramArchive_EXE_v1.1.1.zip",
+      "size": 47547668,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.1.1/TelegramArchive_EXE_v1.1.1.zip",
+      "digest": "b49a5d4370f3e967964d4503c2e45f8d66e2358b213d0b621e4f3986fce32e76"
     },
     {
-      "name": "TelegramArchive_Patch_v1.1.0.zip",
-      "size": 6108372,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.1.0/TelegramArchive_Patch_v1.1.0.zip",
-      "digest": "a7ef2452723446dcbf382f235fd5967fde5c63b18441e64a6e4016c9042e199a"
+      "name": "TelegramArchive_Patch_v1.1.1.zip",
+      "size": 6109428,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.1.1/TelegramArchive_Patch_v1.1.1.zip",
+      "digest": "2f6bc1d8a2d3b8de870ac51a21ceda842ff2ee8bbd1c26e1a122c12249bcf2cd"
     }
   ]
 }
