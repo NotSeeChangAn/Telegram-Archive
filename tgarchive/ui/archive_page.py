@@ -1,17 +1,21 @@
 """消息查看：气泡式消息、会话列表与手动回复。"""
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
+import html
+
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QKeySequence, QPainter,
-                           QPainterPath, QPen, QShortcut)
+                           QPainterPath, QPen, QShortcut, QTextDocument)
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
     QSplitter, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
+from ..telegram.links import find_links, normalize
 from ..telegram.worker import friendly_error
 from . import theme
+from .link_dialog import LinkPreviewDialog
 from .widgets import PEER_TEXT, human_size, short_time
 
 
@@ -33,6 +37,8 @@ class ChatList(QListWidget):
 
 
 class MessageList(QListWidget):
+    linkClicked = Signal(str, dict)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFrameShape(QFrame.NoFrame)
@@ -41,6 +47,7 @@ class MessageList(QListWidget):
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.NoFocus)
+        self.setMouseTracking(True)
 
     def resizeEvent(self, event):
         bar = self.verticalScrollBar()
@@ -49,6 +56,37 @@ class MessageList(QListWidget):
         self.doItemsLayout()
         if at_bottom:
             self.scrollToBottom()
+
+    def _link_at(self, pos):
+        index = self.indexAt(pos)
+        if not index.isValid():
+            return ""
+        delegate = self.itemDelegate()
+        if not hasattr(delegate, "link_at"):
+            return ""
+        return delegate.link_at(index, pos)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            url = self._link_at(event.position().toPoint())
+            if url:
+                index = self.indexAt(event.position().toPoint())
+                self.linkClicked.emit(url, index.data(Qt.UserRole) or {})
+                return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        url = self._link_at(event.position().toPoint())
+        self.viewport().setCursor(
+            Qt.PointingHandCursor if url else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        # 双击落在链接上时只当作“看群资料”，不要顺带触发下载附件。
+        if event.button() == Qt.LeftButton and self._link_at(
+                event.position().toPoint()):
+            return
+        super().mouseDoubleClickEvent(event)
 
 
 def _message_text(m: dict) -> str:
@@ -64,22 +102,73 @@ def _message_text(m: dict) -> str:
 
 
 class BubbleDelegate(QStyledItemDelegate):
-    """把每条消息画成左/右气泡，跟随浅色/深色主题。"""
+    """把每条消息画成左/右气泡，跟随浅色/深色主题；群链接可点。"""
 
     def __init__(self, view):
         super().__init__(view)
         self.view = view
 
-    def _measure(self, m: dict, font: QFont, width: int):
+    # ---------------- 富文本与几何 ----------------
+    @staticmethod
+    def _html(text: str, color: str, link_color: str) -> str:
+        out: list[str] = []
+        last = 0
+        for start, end, raw in find_links(text):
+            out.append(html.escape(text[last:start]))
+            href = normalize(raw)
+            out.append(
+                f'<a href="{html.escape(href, quote=True)}" '
+                f'style="color:{link_color};text-decoration:underline;">'
+                f"{html.escape(raw)}</a>")
+            last = end
+        out.append(html.escape(text[last:]))
+        body = "".join(out).replace("\n", "<br>")
+        return f'<span style="color:{color};">{body}</span>'
+
+    def _doc(self, m: dict, font: QFont, width: float, outgoing: bool):
         p = theme.P
-        fm = QFontMetrics(font)
+        color = p["BUBBLE_OUT_TEXT"] if outgoing else p["BUBBLE_TEXT"]
+        link_color = "#dbeafe" if outgoing else p["PRIMARY"]
+        doc = QTextDocument()
+        doc.setDocumentMargin(0)
+        doc.setDefaultFont(font)
+        doc.setHtml(self._html(_message_text(m), color, link_color))
+        doc.setTextWidth(max(60.0, float(width)))
+        return doc
+
+    def _measure(self, m: dict, font: QFont, width: int):
+        outgoing = bool(m.get("is_out"))
         max_text_w = max(180, min(560, int(max(420, width) * 0.62)))
-        br = fm.boundingRect(QRect(0, 0, max_text_w, 10000),
-                            Qt.TextWordWrap, _message_text(m))
-        bubble_w = min(max_text_w + 24, max(72, br.width() + 24))
-        bubble_h = max(38, br.height() + 20)
-        total_h = 8 + 16 + 4 + bubble_h + 12
-        return bubble_w, bubble_h, total_h
+        doc = self._doc(m, font, max_text_w, outgoing)
+        text_w = min(float(max_text_w), max(150.0, float(doc.idealWidth())))
+        doc = self._doc(m, font, text_w, outgoing)
+        bubble_w = int(text_w) + 24
+        bubble_h = max(38, int(doc.size().height()) + 20)
+        return bubble_w, bubble_h, bubble_h + 40
+
+    def _bubble_rect(self, rect: QRect, m: dict, font: QFont) -> QRect:
+        bubble_w, bubble_h, _ = self._measure(m, font, rect.width())
+        adjusted = rect.adjusted(8, 0, -8, 0)
+        if m.get("is_out"):
+            x = adjusted.right() - bubble_w
+        else:
+            x = adjusted.left() + 36 + 8
+        return QRect(x, adjusted.top() + 26, bubble_w, bubble_h)
+
+    def link_at(self, index, pos) -> str:
+        m = index.data(Qt.UserRole) or {}
+        if not m:
+            return ""
+        rect = self.view.visualRect(index) if self.view else QRect()
+        font = self.view.font() if self.view else QFont()
+        bubble = self._bubble_rect(rect, m, font)
+        area_w = bubble.width() - 24
+        area_h = bubble.height() - 18
+        local = QPointF(pos) - QPointF(bubble.left() + 12, bubble.top() + 9)
+        if not (0 <= local.x() <= area_w and 0 <= local.y() <= area_h):
+            return ""
+        doc = self._doc(m, font, area_w, bool(m.get("is_out")))
+        return doc.documentLayout().anchorAt(local) or ""
 
     def sizeHint(self, option, index):
         m = index.data(Qt.UserRole) or {}
@@ -92,27 +181,18 @@ class BubbleDelegate(QStyledItemDelegate):
             return
         p = theme.P
         outgoing = bool(m.get("is_out"))
-        width = option.rect.width()
-        bubble_w, bubble_h, _ = self._measure(m, option.font, width)
+        bubble = self._bubble_rect(option.rect, m, option.font)
         adjusted = option.rect.adjusted(8, 0, -8, 0)
         header_font = QFont(option.font)
         header_font.setPointSizeF(max(8.0, option.font.pointSizeF() - 1.5))
-        hfm = QFontMetrics(header_font)
 
-        avatar_w = 0 if outgoing else 36
-        if outgoing:
-            bubble_x = adjusted.right() - bubble_w
-        else:
-            bubble_x = adjusted.left() + avatar_w + 8
         head_y = adjusted.top() + 6
-        bubble_y = head_y + 20
-        bubble = QRect(bubble_x, bubble_y, bubble_w, bubble_h)
 
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
 
         if not outgoing:
-            av = QRect(adjusted.left() + 2, bubble_y - 2, 32, 32)
+            av = QRect(adjusted.left() + 2, bubble.top() - 2, 32, 32)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(p["PRIMARY_SOFT"]))
             painter.drawEllipse(av)
@@ -131,7 +211,8 @@ class BubbleDelegate(QStyledItemDelegate):
             painter.drawText(QRect(adjusted.left(), head_y, adjusted.width() - 4,
                                   16), Qt.AlignRight | Qt.AlignVCenter, head)
         else:
-            painter.drawText(QRect(bubble_x, head_y, adjusted.right() - bubble_x, 16),
+            painter.drawText(QRect(bubble.left(), head_y,
+                                  adjusted.right() - bubble.left(), 16),
                              Qt.AlignLeft | Qt.AlignVCenter, head)
 
         path = QPainterPath()
@@ -142,13 +223,12 @@ class BubbleDelegate(QStyledItemDelegate):
             painter.setPen(QPen(QColor(p["BORDER"]), 1))
             painter.drawRoundedRect(bubble, 14, 14)
 
-        painter.setPen(QPen(QColor(p["BUBBLE_OUT_TEXT"] if outgoing
-                                   else p["BUBBLE_TEXT"])))
-        painter.setFont(option.font)
-        painter.drawText(QRect(bubble.left() + 12, bubble.top() + 9,
-                               bubble.width() - 24, bubble.height() - 18),
-                         Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap,
-                         _message_text(m))
+        area_w = bubble.width() - 24
+        area_h = bubble.height() - 18
+        doc = self._doc(m, option.font, area_w, outgoing)
+        painter.translate(bubble.left() + 12, bubble.top() + 9)
+        painter.setClipRect(QRectF(0, 0, area_w, area_h))
+        doc.drawContents(painter, QRectF(0, 0, area_w, area_h))
 
         painter.restore()
 
@@ -249,7 +329,7 @@ class ArchivePage(QWidget):
         theme.title(title)
         head.addWidget(title)
         head.addStretch(1)
-        self.hint = QLabel("只读当前会话，退出后清空；不会写入数据库")
+        self.hint = QLabel("点击消息里的群链接可查看资料并加入")
         theme.muted(self.hint)
         head.addWidget(self.hint)
         root.addLayout(head)
@@ -358,6 +438,7 @@ class ArchivePage(QWidget):
         self.btn_read.clicked.connect(self.mark_read)
         self.btn_send.clicked.connect(self.send)
         self.msg_view.itemDoubleClicked.connect(self._download_media)
+        self.msg_view.linkClicked.connect(self._open_link)
         QShortcut(QKeySequence("Ctrl+Return"), self.composer, activated=self.send)
         QShortcut(QKeySequence("Ctrl+Enter"), self.composer, activated=self.send)
         self.reload_accounts()
@@ -482,12 +563,69 @@ class ArchivePage(QWidget):
         for m in self.messages:
             item = QListWidgetItem("")
             item.setData(Qt.UserRole, m)
+            tips = []
+            if find_links(m.get("text") or ""):
+                tips.append("点击链接查看群资料并加入")
             if m.get("media_type"):
-                item.setToolTip("双击下载附件")
+                tips.append("双击下载附件")
+            if tips:
+                item.setToolTip("；".join(tips))
             self.msg_view.addItem(item)
         self.msg_view.doItemsLayout()
         self.msg_view.scrollToBottom()
         QTimer.singleShot(0, self.msg_view.scrollToBottom)
+
+    # ---------------- 链接 ----------------
+    def _open_link(self, url: str, m: dict, retry: bool = False):
+        account_id = int(m.get("account_id") or 0)
+        if not account_id and self.chat:
+            account_id = int(self.chat["account_id"])
+        account = self.backend.store.get_account(account_id) if account_id else None
+        if account is None:
+            QMessageBox.information(self, "提示", "这条消息没有关联到具体账号。")
+            return
+        name = account["label"] or account["first_name"] or account["phone"]
+        if account["status"] != "online":
+            if retry:
+                QMessageBox.warning(self, "无法查看",
+                                    f"账号「{name}」仍未连接，请到“账号管理”里重新登录或启动。")
+                return
+            if QMessageBox.question(
+                    self, "账号未连接",
+                    f"账号「{name}」当前不在线，是否立即启动后再查看？"
+            ) != QMessageBox.Yes:
+                return
+            self.hint.setText(f"正在启动账号「{name}」…")
+            self.backend.run_bg(
+                lambda: self.backend.manager.connect(account_id),
+                lambda ok, err: self._after_connect(ok, err, url, m))
+            return
+        dlg = LinkPreviewDialog(self, self.backend, account, url)
+        dlg.exec()
+        if dlg.open_peer:
+            self._select_peer(account_id, dlg.open_peer)
+
+    def _after_connect(self, ok, error, url: str, m: dict):
+        if error is not None or not ok:
+            self.hint.setText(f"账号启动失败：{friendly_error(error) if error else '未知原因'}")
+            return
+        self.hint.setText("账号已启动")
+        self._open_link(url, m, retry=True)
+
+    def _select_peer(self, account_id: int, peer_id: int):
+        if self.account_filter is not None and self.account_filter != account_id:
+            for i in range(self.cb_account.count()):
+                if self.cb_account.itemData(i) == account_id:
+                    self.cb_account.setCurrentIndex(i)
+                    break
+        self.reload_chats()
+        for i in range(self.chat_list.count()):
+            chat = self.chat_list.item(i).data(Qt.UserRole) or {}
+            if (chat.get("account_id") == account_id
+                    and chat.get("peer_id") == peer_id):
+                self.chat_list.setCurrentRow(i)
+                return
+        self.hint.setText("已加入，但会话列表还没刷新出来，点“同步会话”再试。")
 
     # ---------------- 操作 ----------------
     def sync_chats(self):

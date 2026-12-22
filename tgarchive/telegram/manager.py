@@ -29,6 +29,8 @@ class Manager:
         self.loop = asyncio.new_event_loop()
         self._thread: threading.Thread | None = None
         self._restoring = False
+        self._last_join: dict[int, float] = {}
+        self._join_times: dict[int, list[float]] = {}
 
     # ---------------- 线程与循环 ----------------
     def start(self):
@@ -306,6 +308,46 @@ class Manager:
         except Exception as e:  # noqa: BLE001
             self._raise_if_expired(account_id, h, e)
             raise
+
+    # ---------------- 链接预览与加入 ----------------
+    JOIN_COOLDOWN = 8          # 两次加入之间最少间隔秒数
+    JOIN_PER_HOUR = 15         # 单账号每小时最多加入多少个
+
+    def preview_link(self, account_id: int, url: str) -> dict:
+        h = self.handles.get(account_id)
+        if h is None:
+            raise RuntimeError("该账号未连接，请先在“账号管理”里启动它")
+        try:
+            return self.submit(h.preview_link(url), timeout=60)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
+
+    def join_link(self, account_id: int, url: str) -> dict:
+        h = self.handles.get(account_id)
+        if h is None:
+            raise RuntimeError("该账号未连接，请先在“账号管理”里启动它")
+        now = time.time()
+        wait = self.JOIN_COOLDOWN - (now - self._last_join.get(account_id, 0))
+        if wait > 0:
+            raise RuntimeError(f"操作太快了，请等 {int(wait) + 1} 秒后再加入")
+        recent = [t for t in self._join_times.get(account_id, [])
+                  if now - t < 3600]
+        if len(recent) >= self.JOIN_PER_HOUR:
+            raise RuntimeError(
+                f"这个账号一小时内已加入 {len(recent)} 个群，"
+                "先歇一会儿再操作，避免被 Telegram 判定为异常")
+        try:
+            result = self.submit(h.join_link(url), timeout=180)
+        except Exception as e:  # noqa: BLE001
+            self._raise_if_expired(account_id, h, e)
+            raise
+        if result.get("ok") and not result.get("pending"):
+            self._last_join[account_id] = time.time()
+            recent.append(self._last_join[account_id])
+            self._join_times[account_id] = recent
+            self.notify("chats_synced", {"account_id": account_id})
+        return result
 
     def health(self) -> dict:
         return {

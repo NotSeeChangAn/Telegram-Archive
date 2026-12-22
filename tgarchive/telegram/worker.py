@@ -16,13 +16,24 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from telethon import TelegramClient, events
-from telethon.errors import (AuthKeyUnregisteredError, SessionPasswordNeededError,
+from telethon import TelegramClient, events, utils
+from telethon.errors import (AuthKeyUnregisteredError, ChannelPrivateError,
+                             ChannelsTooMuchError, FloodWaitError,
+                             InviteHashExpiredError, InviteHashInvalidError,
+                             InviteRequestSentError, SessionPasswordNeededError,
                              SessionRevokedError, UnauthorizedError,
-                             UserDeactivatedError)
+                             UserAlreadyParticipantError, UserDeactivatedError,
+                             UsernameInvalidError, UsernameNotOccupiedError,
+                             UsersTooMuchError)
 from telethon.tl import types
+from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.functions.contacts import ResolveUsernameRequest
+from telethon.tl.functions.messages import (CheckChatInviteRequest,
+                                            ImportChatInviteRequest)
+from telethon.tl.types import ChatInvite, ChatInviteAlready, ChatInvitePeek
 
 from ..paths import media_dir, session_path
+from .links import normalize, parse_link
 
 log = logging.getLogger(__name__)
 
@@ -104,6 +115,30 @@ def _media_info(msg) -> tuple[str, str, int]:
             return "audio", name or "audio", size
         return "file", name or "file", size
     return "other", name, size
+
+
+KIND_TEXT = {
+    "group": "群组", "channel": "频道", "user": "用户",
+}
+
+
+def _chat_info(entity, joined: bool) -> dict:
+    """把 Chat / Channel / User 实体整理成界面要显示的字段。"""
+    ptype = _peer_type(entity)
+    members = int(getattr(entity, "participants_count", 0) or 0)
+    return {
+        "title": _peer_title(entity),
+        "peer_type": ptype,
+        "peer_id": int(utils.get_peer_id(entity)),
+        "username": getattr(entity, "username", "") or "",
+        "members": members,
+        "about": getattr(entity, "about", "") or "",
+        "joined": bool(joined),
+        "kicked": bool(getattr(entity, "kicked", False)),
+        "verified": bool(getattr(entity, "verified", False)),
+        "scam": bool(getattr(entity, "scam", False))
+        or bool(getattr(entity, "fake", False)),
+    }
 
 
 class AccountWorker:
@@ -324,6 +359,150 @@ class AccountWorker:
                 getattr(me, "first_name", "") or "",
                 getattr(me, "last_name", "") or "") if x).strip(),
         }
+
+    # ---------------- 链接预览与加入 ----------------
+    async def preview_link(self, url: str) -> dict:
+        """只查询，不加入：返回群名、类型、成员数、简介、是否已加入。"""
+        client = self._new_client()
+        if not await self._check_authorized(client):
+            raise RuntimeError("账号登录已失效，请重新登录后再查看链接")
+        kind, key = parse_link(url)
+        if not kind:
+            raise RuntimeError("这不是可识别的 Telegram 群组链接")
+        info = {"url": normalize(url), "link_kind": kind, "title": "",
+                "peer_type": "group", "peer_id": 0, "username": "",
+                "members": 0, "about": "", "joined": False,
+                "need_request": False, "expired": False, "blocked": "",
+                "verified": False, "scam": False}
+        if kind == "invite":
+            try:
+                res = await client(CheckChatInviteRequest(key))
+            except (InviteHashExpiredError, InviteHashInvalidError):
+                info["expired"] = True
+                return info
+            except ChannelPrivateError:
+                info["blocked"] = "该链接对应的群组已限制访问"
+                return info
+            if isinstance(res, ChatInviteAlready):
+                info.update(_chat_info(res.chat, joined=True))
+                return info
+            if isinstance(res, ChatInvitePeek):
+                info.update(_chat_info(res.chat, joined=False))
+                return info
+            if isinstance(res, ChatInvite):
+                broadcast = bool(getattr(res, "broadcast", False))
+                megagroup = bool(getattr(res, "megagroup", False))
+                info.update({
+                    "title": getattr(res, "title", "") or "",
+                    "members": int(getattr(res, "participants_count", 0) or 0),
+                    "about": getattr(res, "about", "") or "",
+                    "need_request": bool(getattr(res, "request_needed", False)),
+                    "peer_type": "channel" if broadcast else (
+                        "group" if megagroup else "channel"),
+                    "verified": bool(getattr(res, "verified", False)),
+                    "scam": bool(getattr(res, "scam", False))
+                    or bool(getattr(res, "fake", False)),
+                })
+                return info
+            return info
+
+        try:
+            res = await client(ResolveUsernameRequest(key))
+        except (UsernameNotOccupiedError, UsernameInvalidError):
+            raise RuntimeError("找不到这个群组或频道，链接可能已失效")
+        except FloodWaitError as e:
+            raise RuntimeError(f"查询太频繁，请等待 {e.seconds} 秒后再试")
+        chats = list(getattr(res, "chats", None) or [])
+        if not chats:
+            info["blocked"] = "这个链接指向的是用户账号，不是群组"
+            return info
+        chat = chats[0]
+        if isinstance(chat, types.Chat):
+            joined = True  # 基础群只要出现就说明已经在里面
+        else:
+            joined = not bool(getattr(chat, "left", False)) and not bool(
+                getattr(chat, "kicked", False))
+        info.update(_chat_info(chat, joined=joined))
+        info["need_request"] = bool(getattr(chat, "join_request", False))
+        return info
+
+    async def join_link(self, url: str) -> dict:
+        """真实加入：私有邀请用 hash 加入，公开群用用户名加入。"""
+        client = self._new_client()
+        if not await self._check_authorized(client):
+            raise RuntimeError("账号登录已失效，请重新登录后再加入")
+        kind, key = parse_link(url)
+        if not kind:
+            raise RuntimeError("这不是可识别的 Telegram 群组链接")
+        if kind == "username":
+            try:
+                entity = await client.get_entity(key)
+            except Exception:  # noqa: BLE001
+                raise RuntimeError("找不到这个群组或频道，链接可能已失效")
+            if _peer_type(entity) == "user":
+                raise RuntimeError("这个链接是用户账号，不能加入")
+            if isinstance(entity, types.Chat):
+                return {"ok": True, "already": True, **_chat_info(entity, True)}
+            if not bool(getattr(entity, "left", True)):
+                return {"ok": True, "already": True, **_chat_info(entity, True)}
+            try:
+                await client(JoinChannelRequest(entity))
+            except UserAlreadyParticipantError:
+                return {"ok": True, "already": True, **_chat_info(entity, True)}
+            except InviteRequestSentError:
+                return {"ok": True, "pending": True, "title": _peer_title(entity)}
+            except ChannelsTooMuchError:
+                raise RuntimeError("这个账号加入的群组已达上限，请先退出一些不用的群")
+            except ChannelPrivateError:
+                raise RuntimeError("该群组已限制加入")
+            except FloodWaitError as e:
+                raise RuntimeError(f"操作过于频繁，请等待 {e.seconds} 秒后再试")
+            entity = await client.get_entity(key)
+            info = _chat_info(entity, joined=True)
+            self._remember_chat(entity)
+            return {"ok": True, **info}
+
+        try:
+            updates = await client(ImportChatInviteRequest(key))
+        except UserAlreadyParticipantError:
+            res = await client(CheckChatInviteRequest(key))
+            chat = getattr(res, "chat", None)
+            if chat is None:
+                raise RuntimeError("这个账号已经在该群组里")
+            info = _chat_info(chat, joined=True)
+            self._remember_chat(chat)
+            return {"ok": True, "already": True, **info}
+        except InviteRequestSentError:
+            return {"ok": True, "pending": True, "title": ""}
+        except (InviteHashExpiredError, InviteHashInvalidError):
+            raise RuntimeError("邀请链接已失效，请让对方重新生成")
+        except UsersTooMuchError:
+            raise RuntimeError("该群组人数已满，无法加入")
+        except ChannelsTooMuchError:
+            raise RuntimeError("这个账号加入的群组已达上限，请先退出一些不用的群")
+        except ChannelPrivateError:
+            raise RuntimeError("该账号被限制加入这个群组")
+        except FloodWaitError as e:
+            raise RuntimeError(f"操作过于频繁，请等待 {e.seconds} 秒后再试")
+        chats = list(getattr(updates, "chats", None) or [])
+        if not chats:
+            raise RuntimeError("加入请求已发送，但 Telegram 没有返回群信息")
+        chat = chats[0]
+        info = _chat_info(chat, joined=True)
+        self._remember_chat(chat)
+        return {"ok": True, **info}
+
+    def _remember_chat(self, entity):
+        """加入成功后立刻写进本地会话列表，避免等下次同步才出现。"""
+        if self.store is None:
+            return
+        try:
+            self.store.upsert_chat(
+                self.account_id, int(utils.get_peer_id(entity)),
+                _peer_type(entity), _peer_title(entity),
+                getattr(entity, "username", "") or "")
+        except Exception:  # noqa: BLE001
+            log.exception("写入新加入会话失败")
 
     # ---------------- 同步 ----------------
     async def sync_dialogs(self, limit: int = 100) -> int:
