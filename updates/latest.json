@@ -1,21 +1,21 @@
 {
-  "version": "1.0.9",
-  "tag_name": "v1.0.9",
-  "notes": "消息里的 Telegram 群链接可以直接点击查看群资料，并手动加入。",
-  "published_at": "2026-12-22T12:36:42+08:00",
-  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.9",
+  "version": "1.1.0",
+  "tag_name": "v1.1.0",
+  "notes": "消息里的 @用户名 也能点击查看用户资料，并直接打开会话发消息。",
+  "published_at": "2026-12-22T13:13:09+08:00",
+  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.1.0",
   "assets": [
     {
-      "name": "TelegramArchive_EXE_v1.0.9.zip",
-      "size": 47546136,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.9/TelegramArchive_EXE_v1.0.9.zip",
-      "digest": "455544b987d8d4dd312a3bea7d45682164ba260f325efd0cc4a8fb1684d7a2b4"
+      "name": "TelegramArchive_EXE_v1.1.0.zip",
+      "size": 47548180,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.1.0/TelegramArchive_EXE_v1.1.0.zip",
+      "digest": "d65a755875ad70232dac26945dc583b1c899f13edb0a3721301ad73052c2a1da"
     },
     {
-      "name": "TelegramArchive_Patch_v1.0.9.zip",
-      "size": 6106258,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.9/TelegramArchive_Patch_v1.0.9.zip",
-      "digest": "09f45023e456161855f13d5b353a92a31becaa33cebbea97f455b1fb0d3af1bf"
+      "name": "TelegramArchive_Patch_v1.1.0.zip",
+      "size": 6108372,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.1.0/TelegramArchive_Patch_v1.1.0.zip",
+      "digest": "a7ef2452723446dcbf382f235fd5967fde5c63b18441e64a6e4016c9042e199a"
     }
   ]
 }
