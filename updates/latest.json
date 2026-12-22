@@ -1,21 +1,21 @@
 {
-  "version": "1.0.8",
-  "tag_name": "v1.0.8",
-  "notes": "修复手机端退出后账号仍显示在线的问题；同一份账号数据禁止多开，避免 Session 被同时使用导致失效。",
-  "published_at": "2026-12-14T13:52:34+08:00",
-  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.8",
+  "version": "1.0.9",
+  "tag_name": "v1.0.9",
+  "notes": "消息里的 Telegram 群链接可以直接点击查看群资料，并手动加入。",
+  "published_at": "2026-12-22T12:36:42+08:00",
+  "html_url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/tag/v1.0.9",
   "assets": [
     {
-      "name": "TelegramArchive_EXE_v1.0.8.zip",
-      "size": 47526912,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.8/TelegramArchive_EXE_v1.0.8.zip",
-      "digest": "2a29d4c2fddf26b3d804329d298472d14d38b6e2738372f6a3ad4ae980ecb08d"
+      "name": "TelegramArchive_EXE_v1.0.9.zip",
+      "size": 47546136,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.9/TelegramArchive_EXE_v1.0.9.zip",
+      "digest": "455544b987d8d4dd312a3bea7d45682164ba260f325efd0cc4a8fb1684d7a2b4"
     },
     {
-      "name": "TelegramArchive_Patch_v1.0.8.zip",
-      "size": 6087379,
-      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.8/TelegramArchive_Patch_v1.0.8.zip",
-      "digest": "ba8ab34dafebe9e3fd08224b0d07583007403ccffda5a99b8fd4ddc2e8e181a2"
+      "name": "TelegramArchive_Patch_v1.0.9.zip",
+      "size": 6106258,
+      "url": "https://github.com/NotSeeChangAn/Telegram-Archive/releases/download/v1.0.9/TelegramArchive_Patch_v1.0.9.zip",
+      "digest": "09f45023e456161855f13d5b353a92a31becaa33cebbea97f455b1fb0d3af1bf"
     }
   ]
 }
