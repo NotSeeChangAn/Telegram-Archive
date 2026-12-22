@@ -313,6 +313,14 @@ class Manager:
     JOIN_COOLDOWN = 8          # 两次加入之间最少间隔秒数
     JOIN_PER_HOUR = 15         # 单账号每小时最多加入多少个
 
+    def save_peer(self, account_id: int, peer_id: int, peer_type: str,
+                  title: str, username: str = "") -> int:
+        """把点开的用户/群写进会话列表，便于直接发消息。"""
+        chat_id = self.store.upsert_chat(account_id, peer_id, peer_type,
+                                         title, username)
+        self.notify("chats_synced", {"account_id": account_id})
+        return chat_id
+
     def preview_link(self, account_id: int, url: str) -> dict:
         h = self.handles.get(account_id)
         if h is None:

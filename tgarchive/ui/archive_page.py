@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
-from ..telegram.links import find_links, normalize
+from ..telegram.links import find_links
 from ..telegram.worker import friendly_error
 from . import theme
 from .link_dialog import LinkPreviewDialog
@@ -113,9 +113,8 @@ class BubbleDelegate(QStyledItemDelegate):
     def _html(text: str, color: str, link_color: str) -> str:
         out: list[str] = []
         last = 0
-        for start, end, raw in find_links(text):
+        for start, end, raw, href in find_links(text):
             out.append(html.escape(text[last:start]))
-            href = normalize(raw)
             out.append(
                 f'<a href="{html.escape(href, quote=True)}" '
                 f'style="color:{link_color};text-decoration:underline;">'
@@ -625,7 +624,7 @@ class ArchivePage(QWidget):
                     and chat.get("peer_id") == peer_id):
                 self.chat_list.setCurrentRow(i)
                 return
-        self.hint.setText("已加入，但会话列表还没刷新出来，点“同步会话”再试。")
+        self.hint.setText("会话列表里暂时还没有这个会话，点“同步会话”刷新后再试。")
 
     # ---------------- 操作 ----------------
     def sync_chats(self):

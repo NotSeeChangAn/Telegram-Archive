@@ -17,7 +17,7 @@
 - 实时状态：登录状态与 Telegram 连接状态分开显示，断线自动重连，单账号异常不影响其他账号。
 - 消息查看：同步会话、按需加载历史、实时接收新消息、未读统计；退出后不保留。
 - 人工发送：在消息页选中会话后手动发送单条文本；附件仅在双击时临时下载。
-- 群链接：消息里的 t.me 邀请链接可直接点击，先看群名、类型、成员数和简介，再决定是否加入。
+- 群链接：消息里的 t.me 邀请链接和 @用户名可直接点击，先看群名、类型、成员数和简介，再决定是否加入；用户链接可直接打开会话发消息。
 - 后台运行：关闭窗口可留在托盘，账号保持在线；支持开机启动与启动后恢复连接。
 - 远程更新：从 GitHub Releases 检查正式版，无 VPN 时自动改用内置 Pages 镜像，优先下载轻量补丁。
 
@@ -40,9 +40,9 @@ build_exe.bat
 产物：
 
 - `dist/Telegram_Archive/Telegram_Archive.exe`（onedir，双击即可运行，目标电脑不需要 Python/Node.js）
-- `release/TelegramArchive_EXE_v1.0.9.zip`
-- `release/TelegramArchive_Patch_v1.0.9.zip`
-- `release/TelegramArchive_Source_v1.0.9.zip`
+- `release/TelegramArchive_EXE_v1.1.0.zip`
+- `release/TelegramArchive_Patch_v1.1.0.zip`
+- `release/TelegramArchive_Source_v1.1.0.zip`
 - `release/SHA256SUMS.txt`
 
 ## 数据目录与迁移
@@ -107,3 +107,4 @@ tools/                  打包与发布脚本
 ## 许可
 
 MIT，见 `LICENSE`。
+

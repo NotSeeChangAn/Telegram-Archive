@@ -30,6 +30,7 @@ from telethon.tl.functions.channels import JoinChannelRequest
 from telethon.tl.functions.contacts import ResolveUsernameRequest
 from telethon.tl.functions.messages import (CheckChatInviteRequest,
                                             ImportChatInviteRequest)
+from telethon.tl.functions.users import GetFullUserRequest
 from telethon.tl.types import ChatInvite, ChatInviteAlready, ChatInvitePeek
 
 from ..paths import media_dir, session_path
@@ -120,6 +121,27 @@ def _media_info(msg) -> tuple[str, str, int]:
 KIND_TEXT = {
     "group": "群组", "channel": "频道", "user": "用户",
 }
+
+
+def _user_info(user) -> dict:
+    """用户资料：只显示公开信息，不含手机号等隐私。"""
+    name = " ".join(x for x in (getattr(user, "first_name", "") or "",
+                                getattr(user, "last_name", "") or "") if x).strip()
+    return {
+        "title": name or getattr(user, "username", "") or "未知用户",
+        "peer_type": "user",
+        "peer_id": int(utils.get_peer_id(user)),
+        "username": getattr(user, "username", "") or "",
+        "members": 0,
+        "about": "",
+        "joined": False,
+        "kicked": False,
+        "verified": bool(getattr(user, "verified", False)),
+        "scam": bool(getattr(user, "scam", False))
+        or bool(getattr(user, "fake", False)),
+        "is_bot": bool(getattr(user, "bot", False)),
+        "is_user": True,
+    }
 
 
 def _chat_info(entity, joined: bool) -> dict:
@@ -385,6 +407,7 @@ class AccountWorker:
                 return info
             if isinstance(res, ChatInviteAlready):
                 info.update(_chat_info(res.chat, joined=True))
+                self._remember_chat(res.chat)
                 return info
             if isinstance(res, ChatInvitePeek):
                 info.update(_chat_info(res.chat, joined=False))
@@ -413,8 +436,18 @@ class AccountWorker:
         except FloodWaitError as e:
             raise RuntimeError(f"查询太频繁，请等待 {e.seconds} 秒后再试")
         chats = list(getattr(res, "chats", None) or [])
+        users = list(getattr(res, "users", None) or [])
+        if not chats and users:
+            user = users[0]
+            info.update(_user_info(user))
+            try:
+                full = await client(GetFullUserRequest(user))
+                info["about"] = getattr(full.full_user, "about", "") or ""
+            except Exception:  # noqa: BLE001
+                log.info("读取用户简介失败，忽略")
+            return info
         if not chats:
-            info["blocked"] = "这个链接指向的是用户账号，不是群组"
+            info["blocked"] = "这个链接没有指向任何群组或用户"
             return info
         chat = chats[0]
         if isinstance(chat, types.Chat):
@@ -424,6 +457,8 @@ class AccountWorker:
                 getattr(chat, "kicked", False))
         info.update(_chat_info(chat, joined=joined))
         info["need_request"] = bool(getattr(chat, "join_request", False))
+        if joined:
+            self._remember_chat(chat)
         return info
 
     async def join_link(self, url: str) -> dict:
@@ -440,7 +475,8 @@ class AccountWorker:
             except Exception:  # noqa: BLE001
                 raise RuntimeError("找不到这个群组或频道，链接可能已失效")
             if _peer_type(entity) == "user":
-                raise RuntimeError("这个链接是用户账号，不能加入")
+                self._remember_chat(entity)
+                return {"ok": True, "already": True, **_user_info(entity)}
             if isinstance(entity, types.Chat):
                 return {"ok": True, "already": True, **_chat_info(entity, True)}
             if not bool(getattr(entity, "left", True)):

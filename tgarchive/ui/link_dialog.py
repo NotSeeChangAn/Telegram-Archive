@@ -26,7 +26,7 @@ class LinkPreviewDialog(QDialog):
         self.joined_now = False
         self._busy = False
 
-        self.setWindowTitle("Telegram 群组链接")
+        self.setWindowTitle("Telegram 链接")
         self.setMinimumWidth(480)
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 14)
@@ -114,6 +114,7 @@ class LinkPreviewDialog(QDialog):
             return
         title = self.info.get("title") or "（无名称）"
         self.lbl_title.setText(title)
+        is_user = bool(self.info.get("is_user"))
         kind = TYPE_TEXT.get(self.info.get("peer_type"), "群组")
         bits = [kind]
         members = int(self.info.get("members") or 0)
@@ -121,20 +122,35 @@ class LinkPreviewDialog(QDialog):
             bits.append(f"{members:,} 位成员")
         if self.info.get("username"):
             bits.append("@" + self.info["username"])
+        if self.info.get("is_bot"):
+            bits.append("机器人")
         if self.info.get("verified"):
             bits.append("官方认证")
         if self.info.get("scam"):
             bits.append("被标记为可疑")
         self.lbl_meta.setText(" · ".join(bits))
         about = (self.info.get("about") or "").strip()
-        self.lbl_about.setText(about[:400] if about else "这个群没有公开简介。")
+        if about:
+            self.lbl_about.setText(about[:400])
+        else:
+            self.lbl_about.setText(
+                "这个用户没有公开简介。" if is_user else "这个群没有公开简介。")
+
+        if is_user:
+            self.btn_join.hide()
+            self.open_peer = int(self.info.get("peer_id") or 0) or None
+            self.btn_open.setEnabled(bool(self.open_peer))
+            self.lbl_status.setText(
+                "这是用户账号，点“打开会话”即可查看历史并直接发消息。")
+            return
 
         if self.info.get("kicked"):
             self.btn_join.setEnabled(False)
             self.lbl_status.setText("这个账号被该群封禁，无法加入。")
             return
         if self.info.get("joined"):
-            self.btn_open.setEnabled(bool(self.info.get("peer_id")))
+            self.open_peer = int(self.info.get("peer_id") or 0) or None
+            self.btn_open.setEnabled(bool(self.open_peer))
             self.lbl_status.setText("这个账号已经在群里，可以直接打开会话。")
             return
         if self.info.get("need_request"):
@@ -190,5 +206,14 @@ class LinkPreviewDialog(QDialog):
                                 f"已加入「{title}」，可以点“打开会话”查看消息。")
 
     def _open(self):
-        if self.open_peer:
-            self.accept()
+        if not self.open_peer:
+            return
+        if self.info.get("peer_type") == "user":
+            try:
+                self.backend.manager.save_peer(
+                    self.account["id"], self.open_peer, "user",
+                    self.info.get("title") or "",
+                    self.info.get("username") or "")
+            except Exception:  # noqa: BLE001
+                pass
+        self.accept()

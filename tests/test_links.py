@@ -22,7 +22,18 @@ def test_find_links_strips_trailing_punctuation():
 
 
 def test_find_links_ignores_plain_url():
-    assert find_links("https://example.com/t.me/abc 和 @someone") == []
+    assert [i[2] for i in find_links("https://example.com/t.me/abc")] == []
+
+
+def test_find_mentions_as_user_links():
+    items = find_links("找 @soso 或者 @yonghumyong 都行")
+    assert [i[2] for i in items] == ["@soso", "@yonghumyong"]
+    assert [i[3] for i in items] == ["https://t.me/soso",
+                                     "https://t.me/yonghumyong"]
+
+
+def test_find_links_skips_email_like_mentions():
+    assert find_links("发到 abc@example.com 就行") == []
 
 
 def test_parse_link_kinds():
